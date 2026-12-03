@@ -22,6 +22,8 @@
 ## 常用命令
 - `npm ci --no-audit --no-fund`
 - `npm test`
+- `npm run format:check` / `npm run format`：检查/统一源码与测试排版，不手工整理GLSL或HTML模板字符串内容。
+- `npm run lint`：静态检查。阶段1保留12个原有未使用绑定的警告，不在纯格式化提交里删除变量或其初始化调用。
 - `npm run build`
 - `npm run dev -- --port 5188 --strictPort`
 

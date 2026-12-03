@@ -8,7 +8,7 @@
 
 ## 本地运行
 
-需要支持当前 Vite 的 Node.js 环境。
+使用兼容 Vite 与 ESLint 的 Node.js：`^20.19.0 || ^22.13.0 || >=24`。本轮在二号电脑的 Node.js 24 环境验证。
 
 ```sh
 npm ci --no-audit --no-fund
@@ -19,6 +19,8 @@ npm run dev -- --port 5188 --strictPort
 
 ```sh
 npm test
+npm run format:check
+npm run lint
 npm run build
 ```
 
@@ -29,3 +31,5 @@ npm run build
 ## 继续开发
 
 先读 [AGENTS.md](AGENTS.md) 和 [双模式开发说明](docs/DUAL_MODE.md)。保留原路线与骑行手感，新场景优先使用独立模块。音频、自行车、草木等资源的来源及许可说明保留在 `assets/` 对应目录。
+
+代码排版使用 `npm run format`；静态检查保留12个历史未使用绑定警告，避免在纯排版阶段混入逻辑清理。四阶段调整建议、阶段1的零逻辑变更校验和后续验收边界见 [工程优化计划](docs/OPTIMIZATION_STAGES.md)。
