@@ -27,4 +27,8 @@
 - `npm run build`
 - `npm run dev -- --port 5188 --strictPort`
 
-`dist/` 是原快照中受版本管理的构建产物，更新源码后需要重新构建。返回主菜单会重载页面，彻底清理本次GPU场景、音频上下文及事件状态；本机旅途记录和声音偏好继续保留。
+`dist/` 是本地生成且被Git忽略的构建产物，不再追踪或提交，也不要使用`git add -f dist`恢复追踪。更新源码后仍需执行`npm run build`验证；原始模型、音频和纹理继续保存在受追踪的`assets/`中。
+
+每次push和PR由`.github/workflows/ci.yml`在Node.js 24下执行干净安装、格式检查、静态检查、测试和构建。成功后保存`manman-dist-<commit>`构建包14天，可从对应Actions运行页下载；这不是自动发布网站。依赖版本更新需同步维护`package-lock.json`。
+
+返回主菜单会重载页面，彻底清理本次GPU场景、音频上下文及事件状态；本机旅途记录和声音偏好继续保留。
