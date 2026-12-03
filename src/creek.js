@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import {CLEAR_LAKE,CREEK_REACH,CHUNK_LENGTH,centerAt,extendedWaterAt} from './route.js';
-import {addCreekLife,updateCreekLife} from './creek-life.js';
+import { CLEAR_LAKE, CREEK_REACH, CHUNK_LENGTH, centerAt, extendedWaterAt } from './route.js';
+import { addCreekLife, updateCreekLife } from './creek-life.js';
 
 const creekMaterial = new THREE.ShaderMaterial({
   fog: true,
@@ -8,15 +8,15 @@ const creekMaterial = new THREE.ShaderMaterial({
   depthWrite: false,
   uniforms: {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-    flowTime: {value: 0},
-    shallow: {value: new THREE.Color('#b1c9aa')},
-    deep: {value: new THREE.Color('#447e70')},
-    skyReflection: {value: new THREE.Color('#ccdfd0')},
-    causticStrength: {value: 1},
-    glintStrength: {value: 1},
-    foamStrength: {value: 1},
-    moonStrength: {value: 0},
-    moonColor: {value: new THREE.Color('#b5c6da')},
+    flowTime: { value: 0 },
+    shallow: { value: new THREE.Color('#b1c9aa') },
+    deep: { value: new THREE.Color('#447e70') },
+    skyReflection: { value: new THREE.Color('#ccdfd0') },
+    causticStrength: { value: 1 },
+    glintStrength: { value: 1 },
+    foamStrength: { value: 1 },
+    moonStrength: { value: 0 },
+    moonColor: { value: new THREE.Color('#b5c6da') },
   },
   vertexShader: `
     attribute float waterWidth;
@@ -104,14 +104,14 @@ const lakeMaterial = new THREE.ShaderMaterial({
   depthWrite: false,
   uniforms: {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-    flowTime: {value: 0},
-    shallow: {value: new THREE.Color('#a1ded1')},
-    deep: {value: new THREE.Color('#367e85')},
-    sky: {value: new THREE.Color('#cededf')},
-    sunlight: {value: new THREE.Color('#fff2c9')},
-    causticStrength: {value: 1},
-    sparkleStrength: {value: 1},
-    lightDirection: {value: new THREE.Vector3(-.55, .81, -.42).normalize()},
+    flowTime: { value: 0 },
+    shallow: { value: new THREE.Color('#a1ded1') },
+    deep: { value: new THREE.Color('#367e85') },
+    sky: { value: new THREE.Color('#cededf') },
+    sunlight: { value: new THREE.Color('#fff2c9') },
+    causticStrength: { value: 1 },
+    sparkleStrength: { value: 1 },
+    lightDirection: { value: new THREE.Vector3(-0.55, 0.81, -0.42).normalize() },
   },
   vertexShader: `
     attribute float waterWidth;
@@ -164,44 +164,80 @@ const lakeMaterial = new THREE.ShaderMaterial({
 // Shader water does not receive Three's scene lights. Keep its original daylight
 // palette, but drive its tint and reflected energy from the same atmosphere.
 const daylight = {
-  creek: {shallow: new THREE.Color('#b1c9aa'), deep: new THREE.Color('#447e70'), skyReflection: new THREE.Color('#ccdfd0')},
-  lake: {shallow: new THREE.Color('#a1ded1'), deep: new THREE.Color('#367e85'), sky: new THREE.Color('#cededf'), sunlight: new THREE.Color('#fff2c9')},
+  creek: {
+    shallow: new THREE.Color('#b1c9aa'),
+    deep: new THREE.Color('#447e70'),
+    skyReflection: new THREE.Color('#ccdfd0'),
+  },
+  lake: {
+    shallow: new THREE.Color('#a1ded1'),
+    deep: new THREE.Color('#367e85'),
+    sky: new THREE.Color('#cededf'),
+    sunlight: new THREE.Color('#fff2c9'),
+  },
 };
 const moonlight = {
-  creek: {shallow: new THREE.Color('#273f4b'), deep: new THREE.Color('#102936'), skyReflection: new THREE.Color('#536885')},
-  lake: {shallow: new THREE.Color('#264955'), deep: new THREE.Color('#102b3d'), sky: new THREE.Color('#536885'), sunlight: new THREE.Color('#b5c6da')},
+  creek: {
+    shallow: new THREE.Color('#273f4b'),
+    deep: new THREE.Color('#102936'),
+    skyReflection: new THREE.Color('#536885'),
+  },
+  lake: {
+    shallow: new THREE.Color('#264955'),
+    deep: new THREE.Color('#102b3d'),
+    sky: new THREE.Color('#536885'),
+    sunlight: new THREE.Color('#b5c6da'),
+  },
 };
-const sunDirection = new THREE.Vector3(-.55, .81, -.42).normalize();
+const sunDirection = new THREE.Vector3(-0.55, 0.81, -0.42).normalize();
 const moonDirection = new THREE.Vector3(-105, 66, -110).normalize();
 const reflectedSky = new THREE.Color();
-const waterPalettes = [[creekMaterial, daylight.creek, moonlight.creek], [lakeMaterial, daylight.lake, moonlight.lake]]
-  .map(([material, day, night]) => ({material, colors: Object.keys(day).map(key => ({key, tint: material.uniforms[key].value, day: day[key], night: night[key]}))}));
+const waterPalettes = [
+  [creekMaterial, daylight.creek, moonlight.creek],
+  [lakeMaterial, daylight.lake, moonlight.lake],
+].map(([material, day, night]) => ({
+  material,
+  colors: Object.keys(day).map((key) => ({
+    key,
+    tint: material.uniforms[key].value,
+    day: day[key],
+    night: night[key],
+  })),
+}));
 
-export function setWatersideLighting({darkness = 0, skyColor = null, sunIntensity = 3, weather = false} = {}) {
+export function setWatersideLighting({
+  darkness = 0,
+  skyColor = null,
+  sunIntensity = 3,
+  weather = false,
+} = {}) {
   const night = THREE.MathUtils.clamp(darkness, 0, 1);
   // Blue hour already has little direct sun; reduce warm color early in dusk.
   const dusk = 1 - (1 - night) ** 2;
   const clouds = weather ? THREE.MathUtils.clamp(1 - sunIntensity / 3, 0, 1) * (1 - dusk) : 0;
   if (skyColor) reflectedSky.copy(skyColor);
-  for (const {material, colors} of waterPalettes) {
-    for (const {key, tint, day, night: nightColor} of colors) {
+  for (const { material, colors } of waterPalettes) {
+    for (const { key, tint, day, night: nightColor } of colors) {
       tint.copy(day).lerp(nightColor, dusk);
-      if (skyColor && key !== 'sunlight') tint.lerp(reflectedSky, clouds * .16 + dusk * .12);
-      tint.multiplyScalar(1 - clouds * .16);
+      if (skyColor && key !== 'sunlight') tint.lerp(reflectedSky, clouds * 0.16 + dusk * 0.12);
+      tint.multiplyScalar(1 - clouds * 0.16);
     }
-    material.uniforms.causticStrength.value = (1 - dusk) ** 2 * (1 - clouds * .85);
+    material.uniforms.causticStrength.value = (1 - dusk) ** 2 * (1 - clouds * 0.85);
   }
-  creekMaterial.uniforms.glintStrength.value = (1 - dusk) * (1 - clouds * .65);
-  creekMaterial.uniforms.foamStrength.value = 1 - dusk * .72;
-  creekMaterial.uniforms.moonStrength.value = THREE.MathUtils.smoothstep(night, .55, 1) * .055;
-  lakeMaterial.uniforms.sparkleStrength.value = (1 - dusk) * (1 - clouds * .65) + dusk * .08;
-  lakeMaterial.uniforms.lightDirection.value.copy(sunDirection).lerp(moonDirection, dusk).normalize();
+  creekMaterial.uniforms.glintStrength.value = (1 - dusk) * (1 - clouds * 0.65);
+  creekMaterial.uniforms.foamStrength.value = 1 - dusk * 0.72;
+  creekMaterial.uniforms.moonStrength.value = THREE.MathUtils.smoothstep(night, 0.55, 1) * 0.055;
+  lakeMaterial.uniforms.sparkleStrength.value = (1 - dusk) * (1 - clouds * 0.65) + dusk * 0.08;
+  lakeMaterial.uniforms.lightDirection.value
+    .copy(sunDirection)
+    .lerp(moonDirection, dusk)
+    .normalize();
 }
 
-export function updateWaterside(time,chunks=[]) {
+export function updateWaterside(time, chunks = []) {
   creekMaterial.uniforms.flowTime.value = time;
   lakeMaterial.uniforms.flowTime.value = time;
-  updateCreekLife(chunks,time);
+  updateCreekLife(chunks, time);
 }
 
 function addWaterRibbon(group, index, reach, material, name) {
@@ -209,15 +245,18 @@ function addWaterRibbon(group, index, reach, material, name) {
   const end = Math.min((index + 1) * CHUNK_LENGTH, reach.end);
   if (start >= end) return;
 
-  const positions = [], uv = [], widths = [], indices = [];
+  const positions = [],
+    uv = [],
+    widths = [],
+    indices = [];
   for (let s = start; s <= end; s++) {
-    const sample = Math.max(reach.start + .001, Math.min(reach.end - .001, s));
-    const {offset, halfWidth, level} = extendedWaterAt(sample);
+    const sample = Math.max(reach.start + 0.001, Math.min(reach.end - 0.001, s));
+    const { offset, halfWidth, level } = extendedWaterAt(sample);
     for (const edge of [-1, 1]) {
       // Extend under the rising bank so the terrain defines the waterline.
-      const padding=1.15;
+      const padding = 1.15;
       positions.push(centerAt(s) + offset + edge * (halfWidth + padding), level, -s);
-      uv.push(.5 + edge * (.5 + padding / (2 * halfWidth)), s);
+      uv.push(0.5 + edge * (0.5 + padding / (2 * halfWidth)), s);
       widths.push(halfWidth * 2);
     }
     if (s < end) {
@@ -238,7 +277,7 @@ function addWaterRibbon(group, index, reach, material, name) {
 
 export function addCreekWater(group, index) {
   addWaterRibbon(group, index, CREEK_REACH, creekMaterial, 'Creek current and shallows');
-  addCreekLife(group,index);
+  addCreekLife(group, index);
 }
 
 export function addClearLakeWater(group, index) {
