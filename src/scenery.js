@@ -2,11 +2,17 @@ import {addStartCourtyard,courtyardExcludes} from './start-courtyard.js';
 import {addOpeningScenery} from './opening-scenery.js';
 import {CAT_HOME,CAT_YARD,catYardExcludes} from './village-cat-site.js';
 import {addFlowerTunnel,tunnelExcludes} from './flower-tunnel.js';
-import {addScenicRhythm,scenicProfile,scenicFlowerWeight} from './scenic-rhythm.js';
+import {addScenicRhythm,scenicProfile,scenicFlowerWeight,vergeSceneAt} from './scenic-rhythm.js';
 import {inGrassZone,visibleGroundAt} from './grass-tumble.js';
 import {addRegionalScenery} from './regional-scenery.js';
+import {addMeadowDetails} from './meadow-details.js';
 import * as THREE from 'three';
 import {addExtendedScenery} from './extended-scenery.js';
+import {addStoryScenery} from './story-scenery.js';
+import {dressVistaRoad} from './road-vista.js';
+import {dressRiverChapterRoad} from './river-chapter-scenery.js';
+import {isWanderRoute,BRIDGE} from './route-extension.js';
+import {LOOP_LENGTH} from './game-mode.js';
 import {paintSurface} from './painterly.js';
 import { inDuckCorridor } from './duck-event.js';
 import { addWildlife } from './wildlife.js';
@@ -30,6 +36,9 @@ const materials = {
   meadow: mat('#ffffff', {vertexColors:true}), foliage: mat('#81965e',{side:THREE.DoubleSide}),
 };
 for(const name of ['ground','road','track','water','meadow','foliage'])paintSurface(materials[name],{terrain:name==='ground'});
+export function setRoadMoisture(amount){
+  for(const name of ['road','track']){materials[name].roughness=1-.60*amount;materials[name].metalness=.08*amount;}
+}
 const cottageWalls=['#e2d7b1','#e8dfc6','#d4d6bd','#d9c9ae'].map(c=>mat(c));
 const cottageRoofs=['#a37957','#8b8570','#a68b72','#92735f'].map(c=>mat(c));
 export const VILLAGE_HOMES=[
@@ -50,7 +59,7 @@ function instances(group, geometry, material, points) {
   });
   mesh.receiveShadow = true; group.add(mesh); return mesh;
 }
-function terrain(index) {
+export function terrain(index,{segments=32}={}) {
   // Include exact road/verge columns so coarse terrain triangles never cover the road.
   const coarse = [-150,-125,-105,-90,-78,-66,-56,-48,-40,-34,-28,-23,-19,-16,-13,-10,-8,-6,-4,-3,-2.2,0,2.2,3,4,6,8,10,13,16,19,23,28,34,40,48,56,66,78,90,105,125,150];
   const shore=[CREEK_REACH,CLEAR_LAKE].find(reach=>(index+1)*CHUNK_LENGTH>reach.start&&index*CHUNK_LENGTH<reach.end);
@@ -59,25 +68,31 @@ function terrain(index) {
   const columns=shore?[...new Set([...coarse,...Array.from({length:31},(_,i)=>3.5+i*.5),20,21,22,24,25,26,27,29,30,31,32,33,
     ...(shore===CLEAR_LAKE?Array.from({length:33},(_,i)=>35+i*2):[])])].sort((a,b)=>a-b):coarse;
   const anchors=columns.map(d=>coarse.findLast(c=>c<=d));
-  const length = CHUNK_LENGTH, nx = columns.length - 1, nz = 32, positions = [], colors = [], indices = [];
+  const length = CHUNK_LENGTH, nx = columns.length - 1, nz = segments, positions = [], colors = [], indices = [];
   for (let j = 0; j <= nz; j++) {
     const s = index * length + j / nz * length;
     const water=extendedWaterAt(s);
     const forest=forestRideWeight(s);
     const gold=forest*forestGoldAt(s);
+    const e=landscapeAt(s), green=e.uphill, profile=scenicProfile(s), verge=vergeSceneAt(s);
+    const roadCenter=centerAt(s);
     // Collapse extra subdivisions onto the existing vertices at the outside chunk seams.
     const detail=shore?Math.min(1,(s-shoreStart)/16,(shoreEnd-s)/16):1;
     for (let i = 0; i <= nx; i++) {
       const d=anchors[i]+(columns[i]-anchors[i])*detail;
-      const x = centerAt(s) + d;
+      const x = roadCenter + d;
       const ground=groundAt(x,s);
       positions.push(x, ground - .025, -s);
       const variation = .90 + .10 * Math.sin(x * .11 + s * .07) * Math.cos(s * .09 - x * .03);
       const field = .5 + .5 * Math.sin(x * .052 + s * .018);
-      const e=landscapeAt(s),green=e.uphill;
+      const offset=Math.abs(d);
+      const accent=verge&&Math.sign(d)===verge.side
+        ? verge.strength*THREE.MathUtils.smoothstep(offset,3,verge.setback)*
+          (1-THREE.MathUtils.smoothstep(offset,verge.setback+1,verge.setback+15))
+        : 0;
       if(s>3250){
-        const wheat=e.wheat||0,valley=e.valley||0,bay=e.bay||0;
-        const p=scenicProfile(s),edge=Math.min(1,Math.abs(d)/12),shade=(p.trees*.045-p.flowers*.020)*edge;
+        const wheat=e.wheat*(1-.88*accent),valley=e.valley,bay=e.bay;
+        const edge=Math.min(1,offset/12),shade=(profile.trees*.045-profile.flowers*.020)*edge;
         const bed=water&&water.kind!=='bay'&&d>3&&ground<water.level+.30;
         if(bed){
           const wet=Math.min(1,Math.max(0,(water.level+.30-ground)*(water.kind==='river'?1.5:.58)));
@@ -88,11 +103,13 @@ function terrain(index) {
           const leafLitter=gold*edge*(.07+.07*Math.sin(x*.47+s*.51));
           colors.push(variation*(1.02+wheat*.25-valley*.17+bay*.06-shade-moss*.29+leafLitter),variation*(1-wheat*.04-valley*.06-shade*.5-moss*.16-leafLitter*.45),variation*(.83-wheat*.24-valley*.03+bay*.05-shade*.8-moss*.19-leafLitter*.85));
         }
+        if(!bed&&accent>0)for(let c=0;c<3;c++)colors[colors.length-3+c]+=accent*verge.soil[c];
         continue;
       }
       const slopeLight = openingVista(s)*Math.min(1,Math.abs(columns[i])/16);
       const crest=summitVista(s)*Math.min(1,Math.abs(columns[i])/13);
       colors.push(variation * (.91 + field * .09)*(1-green*.10+slopeLight*.085+crest*.075), variation, variation * (.82 + field * .12)*(1-green*.10+slopeLight*.03-crest*.025));
+      if(accent>0)for(let c=0;c<3;c++)colors[colors.length-3+c]+=accent*verge.soil[c];
     }
   }
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -104,8 +121,8 @@ function terrain(index) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); geo.setIndex(indices); geo.computeVertexNormals();
   return new THREE.Mesh(geo, materials.ground);
 }
-function ribbon(index, offset, width, material, lift) {
-  const positions=[],indices=[],colors=[],steps=128,across=offset===0?12:2;
+export function ribbon(index, offset, width, material, lift,{steps=128,across=offset===0?12:2}={}) {
+  const positions=[],indices=[],colors=[];
   for(let j=0;j<=steps;j++) {
     const s=index*CHUNK_LENGTH+j*CHUNK_LENGTH/steps;
     const scale=roadHalfWidthAt(s)/ROAD_HALF_WIDTH;
@@ -117,17 +134,18 @@ function ribbon(index, offset, width, material, lift) {
       const rough=roadSurface(s,lane).roughness;
       const c=1-rough*.22+.025*Math.sin(s*2.1+lane*7);
       colors.push(c*(1-forest*.20),c*(.98-forest*.23),c*(.93-forest*.27));
-      if(j<steps&&i<across){const a=j*(across+1)+i,b=a+across+1;indices.push(a,a+1,b,a+1,b+1,b);}
+      if(j<steps&&i<across&&!(s>=BRIDGE.start&&s<BRIDGE.end)){const a=j*(across+1)+i,b=a+across+1;indices.push(a,a+1,b,a+1,b+1,b);}
     }
   }
   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.setIndex(indices);geo.computeVertexNormals();
-  const mesh=new THREE.Mesh(geo,material);mesh.receiveShadow=true;return mesh;
+  const mesh=new THREE.Mesh(geo,material);mesh.name=offset===0?'Dirt road':'Wheel track';mesh.receiveShadow=true;return dressRiverChapterRoad(dressVistaRoad(mesh,index),index);
 }
 
 function roadGravel(group,index) {
   const random=rng(index*901+319),stones=[];
   for(let i=0;i<650;i++) {
     const s=index*CHUNK_LENGTH+random()*CHUNK_LENGTH,lane=(random()-.5)*(roadHalfWidthAt(s)*2-.20);
+    if(s>=BRIDGE.start&&s<BRIDGE.end)continue;
     const rough=roadSurface(s,lane).roughness;
     if(random()>Math.max(0,(rough-.28)*1.4))continue;
     const size=.018+random()*.048;
@@ -300,17 +318,26 @@ function lakeShore(group,index) {
   instances(group,new THREE.IcosahedronGeometry(1,1),materials.foundation,rocks);
 }
 
-export function createChunk(index) {
+export function createChunk(index,loopSource=false) {
+  if(isWanderRoute()&&!loopSource&&index>=315&&index<320){
+    const chunk=createChunk(index-320,true);chunk.position.z-=LOOP_LENGTH;chunk.userData.birdPerches=(chunk.userData.birdPerches||[]).map(([x,y,z])=>[x,y,z-LOOP_LENGTH]);return chunk;
+  }
+  if(isWanderRoute()&&!loopSource&&(index<0||index>=LOOP_LENGTH/CHUNK_LENGTH)){
+    const wrapped=((index%320)+320)%320,chunk=createChunk(wrapped),shift=(index-wrapped)*CHUNK_LENGTH;
+    chunk.position.z-=shift;chunk.userData.birdPerches=(chunk.userData.birdPerches||[]).map(([x,y,z])=>[x,y,z-shift]);return chunk;
+  }
   const group = new THREE.Group();group.name = `Meadow_${index}`;
   const random = rng(index * 7177 + 51839);
   const groundMesh=terrain(index);
-  groundMesh.receiveShadow=index*CHUNK_LENGTH<FOREST_RIDE.end&&(index+1)*CHUNK_LENGTH>FOREST_RIDE.start;
+  groundMesh.name='Terrain';groundMesh.receiveShadow=index*CHUNK_LENGTH<FOREST_RIDE.end&&(index+1)*CHUNK_LENGTH>FOREST_RIDE.start||index*CHUNK_LENGTH<BRIDGE.end&&(index+1)*CHUNK_LENGTH>BRIDGE.start;
   group.add(groundMesh, ribbon(index, 0, 4.3, materials.road, .015));
   group.add(ribbon(index, -.71, .46, materials.track, .018), ribbon(index, .71, .46, materials.track, .018));
   roadGravel(group,index);
+  if(index*CHUNK_LENGTH>=10000){addStoryScenery(group,index);addWildlife(group,index);return group;}
   addStartCourtyard(group,index);
   addRegionalScenery(group,index);
   addScenicRhythm(group,index);
+  addMeadowDetails(group,index);
   addFlowerTunnel(group,index);
   if(index*CHUNK_LENGTH>=3250){addExtendedScenery(group,index,groundMesh);addWildlife(group,index);return group;}
   const posts=[],rails=[],stones=[];
@@ -390,7 +417,7 @@ export function createChunk(index) {
 }
 
 export function disposeChunk(group) {
-  for(const material of group.userData.ownedMaterials||[])material.dispose();
+  for(const material of group.userData.ownedMaterials||[]){material.map?.dispose();material.dispose();}
   group.traverse(obj => { if (obj.geometry && !obj.geometry.userData.sharedVegetation && !obj.geometry.userData.sharedWildlife) obj.geometry.dispose(); if (obj.isInstancedMesh) { obj.customDepthMaterial?.dispose(); obj.dispose(); } });
 }
 

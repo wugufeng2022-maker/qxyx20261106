@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#e8edcf"><meta name="description" content="骑进乡野，在没有目的地的小路上慢慢放松。"><title>慢慢 · 乡野骑行</title></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#e8edcf"><meta name="description" content="去见妹妹，或出去散散心。沿着熟悉的乡野小路，慢慢骑。"><title>慢慢 · 乡野骑行</title></head>
 <body>
 <canvas id="world" aria-label="三维乡间骑行场景"></canvas>
 <div class="vignette"></div>
@@ -23,8 +23,8 @@
 <aside id="walker-encounter" class="duck-encounter" hidden aria-label="果园同路"><span id="walker-message" role="status"></span><button id="walker-invite">下车，一起走一段</button><button id="walker-leave" hidden>先往前骑 →</button></aside>
 <aside id="duck-encounter" class="duck-encounter" hidden aria-label="湖边相遇"><span id="duck-message" role="status"></span><button id="duck-wait">停一会儿，等它们过路</button><button id="duck-leave" hidden>继续骑行 →</button></aside>
 <aside id="pond-lookout" class="duck-encounter" hidden aria-label="下坡池塘"><span>路旁的小池塘</span><button id="pond-watch">停一会儿看鸭子</button><button id="pond-resume" hidden>继续骑行 →</button></aside>
-<aside id="grass-rest" class="grass-rest" hidden aria-label="草地小歇"><span role="status">没关系，没什么大不了。</span><button id="get-up">起来，继续骑</button></aside>
 </div>
+<aside id="grass-rest" class="grass-rest" hidden aria-label="草地小歇"><span role="status">没关系，没什么大不了。</span><button id="get-up" aria-keyshortcuts="W ArrowUp" title="也可按 W 或 ↑ 起身">起来，继续骑</button></aside>
 <div class="ride-modes" role="group" aria-label="自动骑行方式"><button data-ride-mode="leisure" aria-pressed="true">悠闲巡航</button><button data-ride-mode="brisk" aria-pressed="false">轻快巡航</button><button data-ride-mode="joyful" aria-pressed="false" title="空旷路段轻轻摇骑，靠近伙伴时收稳">自在摇骑</button><button data-ride-mode="chase" aria-pressed="false">追风骑行</button></div>
 <div class="ride-buttons">
 <footer class="controls"><div class="speed"><strong id="speed">0</strong><span>km/h</span></div><div class="divider"></div><button id="accelerate" aria-pressed="false" title="轻点切换，不用一直按住">加速</button><button id="walk" aria-pressed="false">下车推行</button><button id="view"><span>◉</span> 换个视角</button><button id="sound" aria-pressed="true" title="开启或关闭风声与鸟鸣">自然声 · 开</button><button id="pause" aria-label="暂停骑行"><span>Ⅱ</span></button></footer>

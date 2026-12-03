@@ -1,4 +1,5 @@
 import { createBirdAmbience } from './nature-audio.js';
+import {createModeAudio} from './mode-audio.js';
 // Original procedural stereo wind: no external samples or licensing dependencies.
 export function windSamples(sampleRate = 22050, seconds = 32) {
   const length = Math.round(sampleRate * seconds), channels = [];
@@ -26,7 +27,7 @@ export function windLevel(speed, shelter=0) {
 }
 
 export function createWindAudio(onState = () => {}) {
-  let context, master, filter, panner, birds, enabled=true, active=false;
+  let context, master, filter, panner, birds, modeAudio, enabled=true, active=false;
   const report=()=>onState({enabled,state:context?.state || 'idle'});
   async function unlock() {
     try {
@@ -35,6 +36,7 @@ export function createWindAudio(onState = () => {}) {
         if (!AudioContext) throw new Error('Web Audio unavailable');
         context=new AudioContext();
         birds=createBirdAmbience(context);
+        modeAudio=createModeAudio(context);
         const samples=windSamples();
         const buffer=context.createBuffer(2,samples[0].length,22050);
         samples.forEach((data,i)=>buffer.copyToChannel(data,i));
@@ -48,19 +50,21 @@ export function createWindAudio(onState = () => {}) {
     } catch (error) { onState({enabled:false,state:'unavailable'});console.warn('Wind audio unavailable',error); }
   }
   function silence() {
-    active=false;birds?.silence();
+    active=false;birds?.silence();modeAudio?.silence();
     if(master)master.gain.setTargetAtTime(0,context.currentTime,.09);
   }
   return {
     unlock,
+    cue(name){modeAudio?.cue(name);},
     updateScene(position,forward,up,perches,ride) { birds?.update(active,position,forward,up,perches,ride); },
     setEnabled(value) { enabled=value;if(!value)silence();else void unlock();report(); },
     silence,
-    update({speed,paused,started,shelter=0,turn=0}) {
+    update({speed,paused,started,shelter=0,turn=0,ambientGain=1,weather,gaze=0,distance=0}) {
       active=started&&!paused&&enabled;
       if(!context)return;
       const t=context.currentTime;
-      master.gain.setTargetAtTime(active?windLevel(speed,shelter):0,t,.5);
+      master.gain.setTargetAtTime(active?windLevel(speed,shelter)*ambientGain:0,t,.5);
+      modeAudio.update(active,weather,gaze,distance>10000&&distance<18500);
       filter.frequency.setTargetAtTime(900+Math.min(speed,7)*170,t,.7);
       panner.pan.setTargetAtTime(Math.max(-.3,Math.min(.3,Math.sin(t*.31)*.14+turn*.08)),t,.5);
     },

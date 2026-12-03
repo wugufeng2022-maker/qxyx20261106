@@ -1,3 +1,6 @@
+import {routeStation,loopBlend,storyHeight,storyGround,storyLandscape,bridgeWeight} from './route-extension.js';
+import {LOOP_LENGTH} from './game-mode.js';
+import {riverBendOffset,riverBendSlope,riverRoadNarrowing,riverRoadWidening} from './river-chapters.js';
 export const AVENUE_START = 96, AVENUE_END = 256;
 export const OPENING_AVENUES = Object.freeze([
   {kind:'birch', label:'白桦林荫', start:AVENUE_START, end:AVENUE_END, fade:22, shade:1},
@@ -11,6 +14,21 @@ export function avenueWeight(s, avenue) {
 export function avenueShade(s) {
   return Math.max(...OPENING_AVENUES.map(avenue=>avenueWeight(s,avenue)*avenue.shade));
 }
+
+function mix(a,b,t){return a+(b-a)*t;}
+export function centerAt(s){s=routeStation(s);const t=loopBlend(s);return mix(originalCenterAt(s)+riverBendOffset(s),originalCenterAt(s-LOOP_LENGTH),t);}
+export function tangentAt(s){s=routeStation(s);if(!loopBlend(s))return originalTangentAt(s)+riverBendSlope(s);return (centerAt(s+.01)-centerAt(s-.01))/.02;}
+export function heightAt(s){s=routeStation(s);const a=s>10000?storyHeight(s,originalHeightAt(10000)).height:originalHeightAt(s);return mix(a,originalHeightAt(s-LOOP_LENGTH),loopBlend(s));}
+export function slopeAt(s){s=routeStation(s);if(loopBlend(s))return (heightAt(s+.01)-heightAt(s-.01))/.02;return s>10000?storyHeight(s,originalHeightAt(10000)).slope:originalSlopeAt(s);}
+export function landscapeAt(s){s=routeStation(s);if(s<=10000)return originalLandscapeAt(s);const a=storyLandscape(s),t=loopBlend(s),b=originalLandscapeAt(s-LOOP_LENGTH);if(t){for(const key of Object.keys(a))if(typeof a[key]==='number')a[key]=mix(a[key],b[key]||0,t);if(t>.7)a.label='风又吹过花田';}return a;}
+export function groundAt(x,s){
+ s=routeStation(s);if(s<=10000)return originalGroundAt(x,s);
+ const t=loopBlend(s),d=x-centerAt(s),a=storyGround(x,s,centerAt(s),heightAt(s));
+ const transition=smooth(10000,10200,s),old=originalGroundAt(x,s);
+ const extended=mix(old,a,transition);
+ return t?mix(extended,originalGroundAt(originalCenterAt(s-LOOP_LENGTH)+d,s-LOOP_LENGTH),t):extended;
+}
+
 export const ROUTE_LENGTH = 10000;
 export const ROAD_HALF_WIDTH = 2.15;
 export const CHUNK_LENGTH = 64;
@@ -29,7 +47,7 @@ export const forestGoldAt = s => Math.max(
 );
 export const creeksideWeight = s => smooth(5270,5390,s)*(1-smooth(6300,6450,s));
 export const clearLakeViewWeight = s => smooth(6750,6830,s)*(1-smooth(7100,7210,s));
-export const roadHalfWidthAt = s => ROAD_HALF_WIDTH-.78*creeksideWeight(s);
+export const roadHalfWidthAt = s => ROAD_HALF_WIDTH-.78*creeksideWeight(s)-riverRoadNarrowing(s)+riverRoadWidening(s);
 export const openingVista = s => smooth(446,520,s)*(1-smooth(676,718,s));
 export function openingSideView(s, offset) {
   for (const {start,end} of OPENING_AVENUES) {
@@ -41,7 +59,7 @@ export function openingSideView(s, offset) {
   return offset;
 }
 // One continuous itinerary, with broad overlapping ecological transitions.
-export function landscapeAt(s) {
+function originalLandscapeAt(s) {
   const forest=smooth(65,120,s)*(1-smooth(235,315,s));
   const meadow=smooth(260,380,s)*(1-smooth(740,850,s));
   const lake=smooth(740,850,s)*(1-smooth(1190,1320,s));
@@ -67,9 +85,13 @@ export const EXTENDED_REGIONS=Object.freeze([
   {key:'ridge',start:8150,end:9150,label:'开阔山脊'},
   {key:'bay',start:9150,end:10000,label:'晚霞湖湾'},
 ]);
+export function regionWeight(s,region){
+  const enter=region.key==='orchard'?smooth(3250,3400,s):smooth(region.start-90,region.start+90,s);
+  return enter*(region.key==='bay'?1:1-smooth(region.end-90,region.end+90,s));
+}
 export function extendedLandscapeAt(s) {
   const out={};
-  EXTENDED_REGIONS.forEach((r,i)=>{out[r.key]=(i===0?smooth(3250,3400,s):smooth(r.start-90,r.start+90,s))*(i===6?1:1-smooth(r.end-90,r.end+90,s));});
+  for(const r of EXTENDED_REGIONS)out[r.key]=regionWeight(s,r);
   const r=EXTENDED_REGIONS.find(r=>s<r.end)||EXTENDED_REGIONS[6];
   return {...out,label:r.label,treeDensity:.40*out.orchard+.035*out.wheat+.13*out.river+.96*out.valley+.14*out.terraces+.018*out.ridge+.12*out.bay,
     flowerDensity:.08*out.orchard+.015*out.wheat+.02*out.river+.025*out.valley+.13*out.terraces+.045*out.ridge+.10*out.bay};
@@ -112,7 +134,7 @@ export function lakeViewOpening(x,s,margin=0) {
 }
 export function isDryLand(x,s) {if(pondRadius(x,s)<1.12)return false;const water=extendedWaterAt(s);return groundAt(x,s)>(water?water.level+.15:LAKE.level+.22);}
 
-export function centerAt(s) { return Math.sin(s * .008) * 15 + Math.sin(s * .021) * 3; }
+function originalCenterAt(s) { return Math.sin(s * .008) * 15 + Math.sin(s * .021) * 3; }
 export const LONG_HILL = Object.freeze({start:1850,crest:2550,end:3250,rise:48});
 export const summitVista = s => smooth(2400,2490,s)*(1-smooth(2655,2750,s));
 export const climbGrove = s => smooth(1845,1970,s)*(1-smooth(2360,2465,s));
@@ -135,7 +157,7 @@ function hillBase(s) {
   const old=oldHeight(s),datum=oldHeight(LONG_HILL.start);
   return {height:old+(datum-old)*blend,slope:oldSlope(s)*(1-blend)+(datum-old)*derivative};
 }
-export function heightAt(s) { return s>3250?extendedHeight(s).height:hillBase(s).height+hillAt(s).height; }
+function originalHeightAt(s) { return s>3250?extendedHeight(s).height:hillBase(s).height+hillAt(s).height; }
 // A finite downhill hollow, wholly outside the dry road corridor.
 // Short enough that its downstream shore closes above the horizontal water on the steeper hill.
 export const DOWNHILL_POND=Object.freeze({s:2940,offset:14,rx:8,rz:20,level:heightAt(2940)-3});
@@ -149,7 +171,7 @@ export function pondViewingGap(x,s){
   return s>DOWNHILL_POND.s-85&&s<DOWNHILL_POND.s+25&&d>2.5&&d<DOWNHILL_POND.offset+DOWNHILL_POND.rx+9;
 }
 
-export function slopeAt(s) { return s>3250?extendedHeight(s).slope:hillBase(s).slope+hillAt(s).slope; }
+function originalSlopeAt(s) { return s>3250?extendedHeight(s).slope:hillBase(s).slope+hillAt(s).slope; }
 // An effort/grade target model, deliberately bounded for comfortable riding.
 // Only the added hill changes speeds; manual idle remains a deliberate stop.
 export function gradeSpeed(effort,s,maxSpeed=10) {
@@ -157,8 +179,8 @@ export function gradeSpeed(effort,s,maxSpeed=10) {
   const grade=slopeAt(s)*smooth(LONG_HILL.start,LONG_HILL.start+120,s);
   return Math.min(maxSpeed,effort/(1+Math.max(0,grade)*6)+Math.max(0,-grade)*34);
 }
-export function tangentAt(s) { return Math.cos(s * .008) * .12 + Math.cos(s * .021) * .063; }
-export function groundAt(x, s) {
+function originalTangentAt(s) { return Math.cos(s * .008) * .12 + Math.cos(s * .021) * .063; }
+function originalGroundAt(x, s) {
   const verge = Math.max(0, Math.abs(x - centerAt(s)) - 3);
   if(s>3250&&verge===0)return heightAt(s);
   const shoulder = 1 - Math.exp(-verge * .10);
@@ -225,6 +247,8 @@ export function roadSurface(s, lane) {
     label:roughness>.5?'路边碎石 · 稍有颠簸':roughness<.18?'平顺土路 · 轻松骑行':'乡间土路'};
 }
 export function roadRelief(s,lane) {
+  s=routeStation(s);
+  if(s>10000&&bridgeWeight(s))return .012+bridgeWeight(s)*(.010+.009*Math.cos(s*2*Math.PI/.85));
   const r=roadSurface(s,lane).roughness;
   // No high-frequency bumps on the opening stretch; central relief stays tiny.
   return roadTransition(s)*r*(.012+.008*Math.sin(s*3.8+lane*1.4)+.004*Math.sin(s*8.1-lane));
@@ -248,7 +272,8 @@ export function updateRide(state, input, dt) {
   const maxSpeed=chasing&&state.weaveSafe!==false?42/3.6:10;
   const chaseEffort=state.weaveSafe===false?7:9.4;
   const surfaceTarget = (mounting || posing ? 0 : walking ? (braking ? 0 : pedaling ? 1.55 : state.auto ? 1.05 : 0) / surface.speedFactor : braking ? 0 : gradeSpeed(pedaling ? (chasing?(state.weaveSafe===false?8.5:10.2):8.5) : state.auto ? (chasing?chaseEffort:state.rideMode==='brisk'?7:5) : 0,state.distance,maxSpeed)) * surface.speedFactor;
-  const remaining=Math.max(0,ROUTE_LENGTH-state.distance);
+  const routeEnd=state.routeLength??ROUTE_LENGTH;
+  const remaining=Math.max(0,routeEnd-state.distance);
   const target = Math.min(maxSpeed,state.grassSlowing?2.2:Infinity,surfaceTarget,Math.sqrt(remaining*1.2));
   const rate = braking||state.grassSlowing||mounting||walking ? brakingRate : pedaling ? 1.8 : state.auto ? 1.1 : .45 + surface.roughness * .6;
   state.speed += Math.sign(target - state.speed) * Math.min(Math.abs(target - state.speed), rate * dt);
@@ -257,7 +282,7 @@ export function updateRide(state, input, dt) {
   const joyful=state.rideMode==='joyful'&&!walking&&!mounting&&!posing;
   // A relaxed figure-eight rhythm: broader arcs and a visible change of lean
   // every half cycle, with clearance inside the normal road steering bounds.
-  const roadLimit=1.55-.78*creeksideWeight(state.distance);
+  const roadLimit=1.55-.78*creeksideWeight(state.distance)-riverRoadNarrowing(state.distance);
   const weaveTarget=state.weaveSafe===false?0:(roadLimit-.13)*Math.sin(state.distance*Math.PI/26);
   const weaveLimit=state.weaveSafe===false?.35:.70;
   const weave=joyful?Math.max(-weaveLimit,Math.min(weaveLimit,(weaveTarget-state.lane)*1.4)):0;
@@ -270,7 +295,7 @@ export function updateRide(state, input, dt) {
   state.lane = Math.abs(state.lane)>limit ? state.lane-Math.sign(state.lane)*Math.min(Math.abs(state.lane)-limit,dt*1.6) : Math.max(-limit,Math.min(limit,nextLane));
   state.turn += ((state.lane - oldLane) / Math.max(dt, .001) - state.turn) * (1 - Math.exp(-6 * dt));
   const distance = Math.min(remaining,state.speed * dt);
-  state.distance = Math.min(ROUTE_LENGTH,state.distance+distance);
-  if(state.distance>=ROUTE_LENGTH)state.speed=0;
+  state.distance = Math.min(routeEnd,state.distance+distance);
+  if(state.distance>=routeEnd)state.speed=0;
   return distance;
 }

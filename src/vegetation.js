@@ -11,24 +11,39 @@ export function setPaintingVegetation(amount){paintingMix.value=amount;}
 const transform = new THREE.Object3D(), tint = new THREE.Color();
 export function updateVegetation(time) { windTime.value = time; }
 
-function breeze(material) {
+export function applyVegetationBreeze(material,flex=0) {
   material.onBeforeCompile = shader => {
     shader.uniforms.meadowWindTime = windTime;
     shader.vertexShader = 'uniform float meadowWindTime;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       #ifdef USE_INSTANCING
+        ${flex ? `
+        vec2 root = instanceMatrix[3].xz;
+        // Broad gusts travel over the ground; local flutter keeps adjacent tips distinct.
+        float swell = .40 + .33 * sin(dot(root, vec2(.13, .092)) + meadowWindTime * 1.26);
+        swell += .17 * sin(dot(root, vec2(.055, -.19)) + meadowWindTime * .81);
+        float flutter = .13 * sin(dot(root, vec2(1.83, 2.43)) + meadowWindTime * 2.9 + position.y * 2.2);
+        float height = clamp(position.y, 0.0, 1.0);
+        vec2 push = vec2(swell + flutter, .46 * swell + .55 * flutter);
+        vec3 xAxis = instanceMatrix[0].xyz;
+        vec3 zAxis = instanceMatrix[2].xyz;
+        float reach = length(instanceMatrix[1].xyz) * ${flex.toFixed(3)} * height * height;
+        transformed.x += dot(push, xAxis.xz) * reach / max(dot(xAxis, xAxis), .00001);
+        transformed.z += dot(push, zAxis.xz) * reach / max(dot(zAxis, zAxis), .00001);
+        ` : `
         float phase = instanceMatrix[3].x * .41 + instanceMatrix[3].z * .29;
         float bend = pow(clamp(position.y, 0.0, 1.0), 2.0);
         transformed.x += sin(meadowWindTime * 1.35 + phase + position.y) * bend * .035;
         transformed.z += cos(meadowWindTime * .9 + phase) * bend * .018;
+        `}
       #endif
     `);
   };
-  material.customProgramCacheKey = () => 'meadow-vegetation-wind-paint-v2';
+  material.customProgramCacheKey = () => `meadow-vegetation-wind-v3-${flex}`;
 }
 
-export {breeze as applyVegetationBreeze};
+const plantFlex = [0.20,0.27,0];
 
 // Original procedural broadleaf: three rising limbs and a broken, low canopy.
 // Shared geometry is retained across streamed chunks just like the CC0 assets.
@@ -55,11 +70,11 @@ export function broadleafGeometry(){
  const shrub=leaves.clone();shrub.translate(0,-.42,0);shrub.scale(1,.86,1);shrub.computeBoundingBox();shrub.translate(0,-shrub.boundingBox.min.y,0);
  return {trunk,leaves,shrub};
 }
-function registerMeadowPlants(){
+export function registerMeadowPlants(){
  if(library.has('MeadowBroadleaf'))return;
  const {trunk,leaves,shrub}=broadleafGeometry();
  const bark=new THREE.MeshStandardMaterial({color:'#8f886b',roughness:1});paintSurface(bark);
- const foliage=new THREE.MeshStandardMaterial({color:'#a3b889',vertexColors:true,roughness:1,envMapIntensity:.10});breeze(foliage);paintSurface(foliage,{foliage:true});
+ const foliage=new THREE.MeshStandardMaterial({color:'#a3b889',vertexColors:true,roughness:1,envMapIntensity:.10});applyVegetationBreeze(foliage);paintSurface(foliage,{foliage:true});
  for(const g of [trunk,leaves,shrub])g.userData.sharedVegetation=true;
  library.set('MeadowBroadleaf',[{geometry:trunk,material:bark},{geometry:leaves,material:foliage}]);
  library.set('MeadowShrub',[{geometry:shrub,material:foliage}]);
@@ -116,7 +131,8 @@ export async function loadVegetation() {
           }
           material.color.set(category === 1 ? '#8ea16c' : category === 2 && /Bark/.test(source.name) ? '#e9e1cc' : '#e1e6c9');
           if (material.map) { material.map.colorSpace = THREE.SRGBColorSpace;material.map.anisotropy = 4; }
-          breeze(material);
+          material.userData.windFlex=plantFlex[category];
+          applyVegetationBreeze(material,plantFlex[category]);
           if(category === 2 && /Bark/.test(source.name))softenBark(material);
           paintSurface(material,{foliage:true});materials.set(source,material);return material;
         });
@@ -134,23 +150,31 @@ export function plantInstances(group, name, points, {copyMaterial=false}={}) {
   if (!parts) throw new Error(`Nature assets are not loaded: ${name}`);
   for (const part of parts) {
     const {geometry}=part;
-    const copy=m=>{const c=m.clone();breeze(c);if(c.userData.softBark)softenBark(c);paintSurface(c,{foliage:true});return c;};
+    const copy=m=>{const c=m.clone();applyVegetationBreeze(c,c.userData.windFlex);if(c.userData.softBark)softenBark(c);paintSurface(c,{foliage:true});return c;};
     const material=copyMaterial?(Array.isArray(part.material)?part.material.map(copy):copy(part.material)):part.material;
     const mesh = new THREE.InstancedMesh(geometry,material,points.length);
     mesh.name = `Plants · ${name}`;
     points.forEach((point,i) => {
       transform.position.set(...point.pos);transform.rotation.set(...(point.rot || [0,0,0]));
-      transform.scale.set(...point.scale);transform.updateMatrix();mesh.setMatrixAt(i,transform.matrix);
-      mesh.setColorAt(i,tint.set(point.color || '#ffffff'));
+      transform.scale.set(...point.scale);
+      // Grass and flower clumps share their authored geometry, but not an
+      // identical silhouette. Keep tree transforms exact for branch anchors.
+      const tuft=name.startsWith('Grass_')||name.startsWith('Flower_');
+      const phase=point.pos[0]*.731+point.pos[2]*.413,variation=Math.sin(phase)*Math.cos(phase*.71);
+      if(tuft){transform.scale.x*=1+variation*.12;transform.scale.z*=1-variation*.10;transform.scale.y*=1+Math.sin(phase*1.3)*.035;transform.rotation.x+=Math.sin(phase*.87)*.035;transform.rotation.z+=Math.cos(phase*.69)*.035;}
+      transform.updateMatrix();mesh.setMatrixAt(i,transform.matrix);
+      mesh.setColorAt(i,tint.set(point.color || '#ffffff').multiplyScalar(tuft?1+variation*.035:1));
     });
     mesh.receiveShadow = true;
     mesh.castShadow = name.startsWith('Birch') || name==='MeadowBroadleaf' || name==='AvenueBroadleaf';
-    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
-      depthPacking:THREE.RGBADepthPacking,
-      map:(Array.isArray(material)?material[0]:material).map,
-      alphaTest:.42,side:THREE.DoubleSide,
-    });
-    breeze(mesh.customDepthMaterial);
+    if(mesh.castShadow){
+      mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
+        depthPacking:THREE.RGBADepthPacking,
+        map:(Array.isArray(material)?material[0]:material).map,
+        alphaTest:.42,side:THREE.DoubleSide,
+      });
+      applyVegetationBreeze(mesh.customDepthMaterial);
+    }
     group.add(mesh);meshes.push(mesh);
   }
   return meshes;

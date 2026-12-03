@@ -1,13 +1,30 @@
+import {STORY_SISTER,FREE_WANDER,createModeSession,updateModeSession,rebaseWander,smooth01} from './game-mode.js';
+import {setRouteMode} from './route-extension.js';
+import {createSisterStory,updateSisterStory,storyIsHolding} from './sister-story.js';
+import {createSisterRider,brotherGesture,makeClothBag} from './sister-rider.js';
+import {arrivalCameraPose} from './story-camera.js';
+import {createNoodleShop} from './story-scenery.js';
+import {townEdgeWeight} from './town-edge.js';
+import {updateWetlandWater,waterBayWeight} from './wetland-water.js';
+import {updateWetlandLife} from './wetland-life.js';
+import {createRoadVista,roadVistaCamera,roadVistaFog} from './road-vista.js';
+import {riverChapterAt,riverBayCamera} from './river-chapters.js';
+import {updateRiverChapterScenery} from './river-chapter-scenery.js';
+import {createModeAtmosphere} from './mode-atmosphere.js';
+import {mountModeUI} from './mode-ui.js';
+import {readDeparture,departureURL,storyAtDeparture} from './ride-departure.js';
 import {START_COURTYARD} from './start-courtyard.js';
 import {tunnelCameraOffset,tunnelProfile} from './flower-tunnel.js';
 import {createGrassTumble,updateGrassTumble,tumbleLocked,requestGetUp,safeGrassAt,applyGrassPose} from './grass-tumble.js';
 import {createRegionalLife,swimmingDuckPose} from './regional-scenery.js';
+import {createRoadsideLife} from './roadside-life.js';
 import {canWatchPond,pondSightline} from './pond-stop.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import './style.css';
 import './ride-hud.css';
+import './mode.css';
 import { createDuckEvent, updateDuckEvent, canChooseDuckWait, chooseDuckWait, leaveDuckWait, duckSurface, DUCK_CROSSING, DUCK_WAIT_FROM } from './duck-event.js';
 import {createEncounterDirector,updateEncounterDirector} from './encounter-director.js';
 import {createArtistEvent,createArtist,updateArtist,inviteArtist,leaveArtist,canInviteArtist} from './artist.js';
@@ -25,11 +42,12 @@ import { updateWildlife } from './wildlife.js';
 import { createMusic } from './music.js';
 import { createWindAudio } from './wind-audio.js';
 import { centerAt, heightAt, groundAt, slopeAt, tangentAt, CHUNK_LENGTH, ROUTE_LENGTH, OPENING_AVENUES, LONG_HILL, updateRide, brakeRate, avenueShade, openingSideView, climbGrove, summitVista, roadSurface, roadRelief, landscapeAt } from './route.js';
-import { createChunk, disposeChunk, makeSky, setPaintingScenery } from './scenery.js';
-import { updateWaterside } from './creek.js';
+import { createChunk, disposeChunk, makeSky, setPaintingScenery,setRoadMoisture,terrain,ribbon } from './scenery.js';
+import { updateWaterside, setWatersideLighting } from './creek.js';
 import { CLEAR_LAKE, FOREST_RIDE, clearLakeViewWeight, creeksideWeight, forestGladeAt, forestGoldAt, forestRideWeight, roadHalfWidthAt } from './route.js';
 import { createRider } from './rider.js';
 import {createPassingRide,createPassingRiders,updatePassingRide,passingViewWeight} from './passing-riders.js';
+import {FIELD_RIDE,createFieldRide,updateFieldRide} from './field-ride.js';
 import {translateRideCamera} from './camera-follow.js';
 import {mountRouteMap} from './route-map.js';
 import {mountTiltSteering} from './tilt-steering.js';
@@ -40,6 +58,7 @@ let preview={at:0,painting:false,natural:false,rabbit:false,cat:false};
 let previewModule;
 const routeParams=new URLSearchParams(location.search);
 const rideEntry={
+  companions:{at:FIELD_RIDE.entry,label:'出发，去麦田一起骑'},
   creek:{at:5280,label:'出发，去溪边骑一段 →'},
   lake:{at:CLEAR_LAKE.rideStart,label:'出发，去清湖边骑一段 →'},
   forest:{at:FOREST_RIDE.rideStart,label:'出发，去森林里骑一段 →'},
@@ -48,6 +67,8 @@ const ride=routeParams.get('ride');
 const entry=Object.hasOwn(rideEntry,ride)?rideEntry[ride]:null;
 const previewLake=import.meta.env.DEV&&routeParams.has('previewLake');
 if(import.meta.env.DEV){previewModule=await import('./dev-preview.js');preview=previewModule.readPreview(location.search);}
+const departure=readDeparture(location.search,{entryAt:entry?.at??0,development:import.meta.env.DEV,previewAt:preview.at});
+let selectedStartAt=departure.at;
 function storageUnavailable(){$('memory-storage-status').textContent='暂时无法保存 · 本次旅程仍会记得';}
 const memoryStorage={getItem(key){try{return localStorage.getItem(key);}catch(e){storageUnavailable();throw e;}},setItem(key,value){try{localStorage.setItem(key,value);}catch(e){storageUnavailable();throw e;}}};
 const journey=loadJourney(memoryStorage);
@@ -58,9 +79,16 @@ if(import.meta.env.DEV&&new URLSearchParams(location.search).has('previewMemorie
 function refreshMemories(){const entries=Object.keys(MEMORY_LABELS).filter(k=>journey.memories[k]);$('memory-list').textContent=entries.length?entries.map(k=>MEMORY_LABELS[k]).join('\n'):'相遇会留在这本小册子里。';}
 refreshMemories();
 const music=createMusic($('background-music'),$('music'));
-const state = { started: false, paused: false, auto: true, speed: 0, distance: entry?.at??0, lane: 0, turn: 0, view: 0, walking:false, walkRequested:false, rideMode:'leisure', fastRequested:false, pointerSteer:0, pondWatching:false };
+const state = { started: false, paused: false, auto: true, speed: 0, distance: selectedStartAt, lane: 0, turn: 0, view: 0, walking:false, walkRequested:false, rideMode:'leisure', fastRequested:false, pointerSteer:0, pondWatching:false };
+let modeSession=createModeSession(),sisterStory=createSisterStory(),sisterActor,storyBag,stopForSister=false,photoTaken=false;
+let roadsideGazeTarget=null;
+const riverPasses=new Set();
+const modeUI=mountModeUI({onStart:startMode,onPause:pause,getSession:()=>modeSession,
+ onGaze(){if(state.paused)return;modeSession.gazeRequested=!modeSession.gazeRequested;state.fastRequested=false;state.auto=!modeSession.gazeRequested;keys.clear();},
+ onStop(){if(state.paused)return;stopForSister=true;state.auto=false;state.fastRequested=false;keys.clear();}});
 // Preview selection is transient and never changes saved theme preferences.
-if(import.meta.env.DEV&&(!entry||routeParams.has('previewAt'))){state.distance=preview.at;paintBlend=preview.painting?1:0;}
+if(import.meta.env.DEV)paintBlend=preview.painting?1:0;
+modeUI.setDeparture(selectedStartAt);
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('meadow-sound') !== 'off'; } catch {}
 const windAudio = createWindAudio(({enabled,state:audioState}) => {
@@ -97,7 +125,12 @@ const routeMap=mountRouteMap({
   getState:()=>state,
   onOpen(){routeMapOpen=true;keys.clear();state.pointerSteer=0;pause(true);$('pause-layer').hidden=true;},
   onClose(wasPaused){routeMapOpen=false;pause(wasPaused||document.hidden);},
+  onDepart(at){
+    if(state.started){location.assign(departureURL(location.href,{at,mode:modeSession.config.id,weather:modeSession.weather}));return;}
+    selectedStartAt=at;state.distance=at;firstFrame=true;modeUI.setDeparture(at);updateChunks();
+  },
 });
+$('start-place').append(routeMap.trigger);routeMap.setSelection(selectedStartAt);
 if(import.meta.env.DEV)previewModule.mountPreviewPanel({preview,onInteract(){keys.clear();state.pointerSteer=0;}});
 const scene = new THREE.Scene();scene.background = new THREE.Color('#dce7d0');scene.fog = new THREE.Fog('#dce7d0', 65, 220);
 let renderer;
@@ -138,35 +171,52 @@ function resizeScene(){
 resizeScene();
 new ResizeObserver(resizeScene).observe($('world'));
 const sky = makeSky(scene), chunks = new Map();
+const roadVista=createRoadVista(scene,{makeTerrain:index=>terrain(index,{segments:8}),makeRoad:(index,material)=>ribbon(index,0,4.3,material,.006,{steps:16,across:4}),legacyCloud:sky.cloud});
 const regionalLife=createRegionalLife(scene);
-const passingRide=createPassingRide();
+const roadsideLife=createRoadsideLife(scene);
+const passingRide=createPassingRide(),fieldRide=createFieldRide();
+let birdPerches=[];
 let passingRiders;
 function updateChunks() {
   const current = Math.floor(state.distance / CHUNK_LENGTH);
   for (const [index, chunk] of chunks) if (index < current - 1 || index > current + 4) { scene.remove(chunk);disposeChunk(chunk);chunks.delete(index); }
   for (let index = current - 1; index <= current + 4; index++) if (!chunks.has(index)) { const chunk = createChunk(index);chunks.set(index, chunk);scene.add(chunk); }
+  birdPerches=[...chunks.values()].flatMap(chunk=>chunk.userData.birdPerches || []);
 }
 const vehicle = new THREE.Group();vehicle.name = 'Ride';scene.add(vehicle);
+const atmosphere=createModeAtmosphere(scene,vehicle,sky),noodleShop=createNoodleShop(scene);
 let model, wheels, crank, pedals, steering, rider, animalSeatRigs,bicycleStand;
 let wheelAngle = 0, crankAngle = 0, elapsed = 0, walkBlend=0, walkPhase=0;
 const bikeURL = new URL('../assets/bicycle/meadow-bicycle.glb', import.meta.url).href;
 Promise.all([new GLTFLoader().loadAsync(bikeURL), loadVegetation()]).then(([gltf]) => {
   updateChunks();paintingWorld.plantTrees();
-  model = gltf.scene;artist=createArtist(scene,model.clone(true));passingRiders=createPassingRiders(scene,model);vehicle.add(model);
+  model = gltf.scene;sisterActor=createSisterRider(scene,model);artist=createArtist(scene,model.clone(true));passingRiders=createPassingRiders(scene,model);vehicle.add(model);
   model.traverse(o => { if (o.isMesh) { o.castShadow = true;o.receiveShadow = true;if (o.material) o.material.envMapIntensity = .45; } });
   wheels = ['Wheel_Rear', 'Wheel_Front'].map(n => model.getObjectByName(n));
   crank = model.getObjectByName('Crank');pedals = ['Pedal_Left', 'Pedal_Right'].map(n => model.getObjectByName(n));steering = model.getObjectByName('Steering');
   if ([...wheels, crank, ...pedals, steering].some(n => !n)) throw new Error('自行车缺少运动节点');
-  rider = createRider(model);rider.update(0);
+  rider = createRider(model);rider.update(0);storyBag=makeClothBag();storyBag.visible=false;model.add(storyBag);
   bicycleStand=new THREE.Mesh(new THREE.CylinderGeometry(.016,.022,.58,7),new THREE.MeshStandardMaterial({color:'#7b806e',roughness:.9}));
   bicycleStand.name='Grass rest bicycle support';bicycleStand.position.set(-.24,.23,.25);bicycleStand.rotation.x=.38;bicycleStand.visible=false;model.add(bicycleStand);
   animalSeatRigs=createAnimalSeatRigs(model,steering);
-  $('start').disabled = false;$('start').textContent = entry?.label??'出发，去吹吹风 →';
+  modeUI.ready();
+  routeMap.setReady(true);
   $('world').dataset.modelLoaded = 'true';
+  if(departure.autoStart){startMode(departure.mode,departure.weather);if(document.hidden)pause(true);}
 }).catch(error => {
   console.error(error);document.body.classList.add('error');$('load-status').textContent = '场景加载失败，请刷新页面再试。';$('start').textContent = '刷新重试';$('start').disabled = false;$('start').onclick = () => location.reload();
 });
 
+function startMode(mode,weather) {
+  if(!model)return;
+  modeSession=createModeSession(mode,weather);sisterStory=storyAtDeparture(selectedStartAt,mode);photoTaken=false;stopForSister=false;
+  state.routeLength=modeSession.config.routeLength;
+  state.distance=selectedStartAt;state.speed=0;firstFrame=true;
+  setRouteMode(mode);rider.setBackpack(modeSession.config.backpack);
+  setRoadMoisture(mode===FREE_WANDER&&weather==='mist'?1:0);
+  for(const chunk of chunks.values()){scene.remove(chunk);disposeChunk(chunk);}chunks.clear();updateChunks();lastChunk=Math.floor(state.distance/CHUNK_LENGTH);
+  modeUI.started(modeSession);start();
+}
 function start() {
   if (!model) return;
   if (soundEnabled) void windAudio.unlock();
@@ -178,6 +228,16 @@ function start() {
   document.body.classList.add('ride-started');
   resizeScene();
 }
+// A map restart loads a fresh document. Retry sound on its next real gesture
+// if the browser withheld autoplay, preserving the player's saved preferences.
+let departureAudioPending=departure.autoStart;
+function unlockDepartureAudio(){
+  if(!departureAudioPending||!state.started||state.paused)return;
+  departureAudioPending=false;void music.resume();
+  if(soundEnabled){void windAudio.unlock();void unlockComfort();}
+}
+document.addEventListener('pointerdown',unlockDepartureAudio,{capture:true});
+document.addEventListener('keydown',unlockDepartureAudio,{capture:true});
 function pause(value = !state.paused) {
   if (!state.started) return;
   const resumeHadFocus=document.activeElement===$('resume');
@@ -238,23 +298,29 @@ $('pond-watch').addEventListener('click',()=>{
   $('pond-resume').focus({preventScroll:true});
 });
 $('pond-resume').addEventListener('click',()=>{if(!state.paused)state.pondWatching=false;});
-$('start').addEventListener('click', start);
+
 $('sound').addEventListener('click', () => {
   soundEnabled = $('sound').dataset.audioState === 'unavailable' ? true : !soundEnabled;
   windAudio.setEnabled(soundEnabled);
   if(soundEnabled)void unlockComfort();else stopComfort();
   try { localStorage.setItem('meadow-sound', soundEnabled ? 'on' : 'off'); } catch {}
 });
-$('get-up').addEventListener('click',()=>{if(!state.paused&&requestGetUp(tumble))clearRideInput();});
+function getUp(){
+  if(state.paused||!requestGetUp(tumble))return;
+  modeSession.gazeRequested=false;state.auto=true;state.fastRequested=false;clearRideInput();
+}
+$('get-up').addEventListener('click',getUp);
 $('pause').addEventListener('click', () => pause());$('resume').addEventListener('click', () => pause(false));
 function setRideMode(mode){
   if(state.paused||tumbleLocked(tumble))return;
+  if(storyIsHolding(sisterStory))return;
+  modeSession.gazeRequested=false;stopForSister=false;
   state.rideMode=mode;state.auto=true;state.fastRequested=false;
   document.querySelectorAll('button[data-ride-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.rideMode===mode)));
   $('accelerate').setAttribute('aria-pressed','false');
 }
 document.querySelectorAll('button[data-ride-mode]').forEach(b=>b.addEventListener('click',()=>setRideMode(b.dataset.rideMode)));
-function toggleAcceleration(){if(!state.started||state.paused||tumbleLocked(tumble))return;state.pondWatching=false;state.fastRequested=!state.fastRequested;$('accelerate').setAttribute('aria-pressed',String(state.fastRequested));if(duckEvent.waiting)leaveDuckWait(duckEvent);}
+function toggleAcceleration(){if(!state.started||state.paused||tumbleLocked(tumble)||storyIsHolding(sisterStory))return;modeSession.gazeRequested=false;stopForSister=false;state.auto=true;state.pondWatching=false;state.fastRequested=!state.fastRequested;$('accelerate').setAttribute('aria-pressed',String(state.fastRequested));if(duckEvent.waiting)leaveDuckWait(duckEvent);}
 $('accelerate').addEventListener('click',toggleAcceleration);
 $('world').addEventListener('pointermove',e=>{if(e.pointerType==='touch'||!state.started||state.paused||tumbleLocked(tumble))return;const rect=$('world').getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*2-1;state.pointerSteer=Math.abs(x)<.12?0:Math.sign(x)*(Math.abs(x)-.12)/.88;});
 $('world').addEventListener('pointerleave',()=>{state.pointerSteer=0;});
@@ -266,8 +332,13 @@ $('view').addEventListener('click', () => { if(tumbleLocked(tumble))return;state
 const recognized = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd']);
 window.addEventListener('keydown', e => {
   if(routeMapOpen||tiltSteering.isOpen())return;
-  if(tumbleLocked(tumble)&&!['Escape',' '].includes(e.key)){if(recognized.has(e.key))e.preventDefault();return;}
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if(tumbleLocked(tumble)&&!['Escape',' '].includes(key)){
+    if(recognized.has(key))e.preventDefault();
+    if((key==='w'||key==='ArrowUp')&&!e.repeat)getUp();
+    return;
+  }
+  if(key==='g'&&state.started&&modeSession.config.loop&&!state.paused){$('gaze').click();return;}
   if(e.target.closest?.('select,input,textarea'))return;
   if(key===' '&&e.target.closest?.('button,summary'))return;
   if (recognized.has(key) || key === ' ') e.preventDefault();
@@ -294,7 +365,8 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, .05);last = now;
   // Only the explicit encounter choice adds braking; ordinary riding inputs are untouched.
-  const rideKeys=state.pondWatching||duckEvent.waiting||animalHolding(rabbitEvent)||animalHolding(catEvent)?new Set([...keys,'ArrowDown']):keys;
+  const modeHold=modeSession.gazeRequested||stopForSister||storyIsHolding(sisterStory);
+  const rideKeys=modeHold||state.pondWatching||duckEvent.waiting||animalHolding(rabbitEvent)||animalHolding(catEvent)?new Set([...keys,'ArrowDown']):keys;
   const tilt=tiltSteering.update();state.tiltEnabled=tilt.enabled;state.tiltSteer=tilt.value;
   state.walkBlend=walkBlend;
   const attention=mainEncounter&&mainEncounter!=='walker';
@@ -317,19 +389,34 @@ function frame(now) {
   $('world').dataset.tumblePhase=tumble.phase;$('world').dataset.tumbleBlend=tumble.blend.toFixed(3);
   $('world').dataset.shoulderAllowed=String(state.shoulderAllowed);
   const traveled = updateRide(state, rideKeys, dt);
+  if(rebaseWander(modeSession,state)){
+    // Rebase only at the matched loop seam; camera translation preserves its
+    // relative position. Streaming chunks and encounter state stay bounded.
+    Object.assign(passingRide,createPassingRide());Object.assign(fieldRide,createFieldRide());
+    for(const chunk of chunks.values()){scene.remove(chunk);disposeChunk(chunk);}chunks.clear();updateChunks();lastChunk=Math.floor(state.distance/CHUNK_LENGTH);
+  }
+  updateModeSession(modeSession,state,dt);
+  const oldStoryPhase=sisterStory.phase;
+  if(modeSession.config.story)updateSisterStory(sisterStory,state,dt,modeSession.activeSeconds);
+  if(sisterStory.phase==='exchange')stopForSister=false;
+  if(oldStoryPhase==='exchange'&&sisterStory.phase==='together'){state.auto=true;state.walkRequested=false;state.walking=false;}
+  state.ambientGain=1+modeSession.gaze*.18;state.gaze=modeSession.gaze;state.weather=modeSession.config.loop?modeSession.weather:undefined;
+  modeUI.update(modeSession,state,sisterStory);
+  $('world').dataset.gameMode=modeSession.config.id;$('world').dataset.storyPhase=sisterStory.phase;$('world').dataset.gaze=modeSession.gaze.toFixed(3);$('world').dataset.laps=modeSession.laps;$('world').dataset.bag=sisterStory.bag;$('world').dataset.bell=sisterStory.bell;
+
   const pondStopAvailable=canWatchPond(state.paused?{...state,paused:false}:state);
   $('pond-lookout').hidden=!pondStopAvailable&&!state.pondWatching;
   $('pond-watch').hidden=!pondStopAvailable;
   $('pond-resume').hidden=!state.pondWatching;
   if(import.meta.env.DEV)$('world').dataset.pondWatching=String(state.pondWatching);
-  const encounterState=locked?{...state,paused:true}:state;
+  const encounterState=locked||modeSession.config.loop?{...state,paused:true}:state;
   updateDuckEvent(duckEvent,{...encounterState,dt});
   updateWalker(walkerEvent,{...encounterState,dt});
   if(releaseWalkerWalking(walkerEvent,state))refreshWalkingControl();
   // Advance independent lives first; schedule only one invitation/major encounter.
   updateArtist(artistEvent,{...encounterState,dt});if(artist)artist.update(artistEvent,elapsed);
   updateCatEvent(catEvent,{...encounterState,dt});catHome.update(catEvent,elapsed);
-  if(!locked)mainEncounter=updateEncounterDirector(director,{walker:walkerEvent,duck:duckEvent,artist:artistEvent,rabbit:rabbitEvent,cat:catEvent},state);
+  if(!locked&&!modeSession.config.loop)mainEncounter=updateEncounterDirector(director,{walker:walkerEvent,duck:duckEvent,artist:artistEvent,rabbit:rabbitEvent,cat:catEvent},state);
   $('world').dataset.mainEncounter=mainEncounter||'none';
   $('artist-encounter').hidden=mainEncounter!=='artist'||!state.started||(!['available','joining','active'].includes(artistEvent.status)&&!(artistEvent.status==='arrived'&&artistEvent.time<4&&Math.abs(state.distance-artistEvent.s)<24));
   $('artist-invite').hidden=!canInviteArtist(artistEvent,state.distance,state.speed);
@@ -373,12 +460,21 @@ function frame(now) {
   }
   if (!state.paused) elapsed += dt;
   updateVegetation(elapsed);
-  updateWaterside(elapsed);
+  updateWaterside(elapsed,chunks.values());
   regionalLife.update(elapsed,state.distance,chunks.values());
   const viewportAspect=innerWidth/innerHeight;
   const s = state.distance, roadX = centerAt(s), y = heightAt(s);
-  updatePassingRide(passingRide,{...state,dt});
-  if(!state.paused)passingRiders?.update(passingRide,s,elapsed);
+  if(modeSession.config.loop){
+    // One quiet stranger per scenic circuit, reusing the existing passing rig.
+    if(passingRide.status==='unseen'&&s>1100){passingRide.status='passing';passingRide.stations=[s-20,s-300];passingRide.mergeAt=[null,null];passingRide.side=state.lane<0?1:-1;}
+    if(passingRide.status==='passing'&&state.started&&!state.paused){const before=passingRide.stations[0];passingRide.stations[0]+=(Math.max(5.5,state.speed+1.5))*dt;if(before<s&&passingRide.stations[0]>=s)windAudio.cue('softBell');if(passingRide.stations[0]>s+266)passingRide.status='done';}
+  }else{
+    for(const [at,count] of [[11200,2],[14500,1]])if(s>=at&&s<at+70&&!riverPasses.has(at)&&passingRide.status!=='passing'){
+      riverPasses.add(at);Object.assign(passingRide,{status:'passing',count,stations:[s-24,s-(count===1?800:44)],mergeAt:[null,null],side:state.lane<0?1:-1});
+    }
+    updatePassingRide(passingRide,{...state,dt});updateFieldRide(fieldRide,{...state,dt});
+  }
+  if(!state.paused)passingRiders?.update(passingRide,s,elapsed,fieldRide);
   if(import.meta.env.DEV)$('world').dataset.passingRide=passingRide.stations.map(at=>at.toFixed(2)).join(',');
   const forest=forestRideWeight(s);
   const glade=forest*forestGladeAt(s);
@@ -390,9 +486,16 @@ function frame(now) {
   const creekPan=creekLook*Math.min(1,.60+viewportAspect*.25);
   const creekPortrait=creekLook*(1-THREE.MathUtils.smoothstep(viewportAspect,.46,.95));
   const orchardLook=THREE.MathUtils.smoothstep(s,WALKER.start-38,WALKER.start-15)*(1-THREE.MathUtils.smoothstep(s,WALKER.end-1,WALKER.end+13));
+  const fieldGroup=fieldRide.status==='riding'
+    ?THREE.MathUtils.smoothstep(s,FIELD_RIDE.start,FIELD_RIDE.start+14)*
+      (1-THREE.MathUtils.smoothstep(Math.abs(s-fieldRide.stations[1]),15,38)):0;
+  const fieldTurn=fieldGroup*THREE.MathUtils.smoothstep(fieldRide.stations[1]??0,FIELD_RIDE.fork-14,FIELD_RIDE.barn-10)*
+    (1-THREE.MathUtils.smoothstep(s,FIELD_RIDE.barn-24,FIELD_RIDE.barn));
+
   const farewellLook=walkerEvent.accompanied?1-THREE.MathUtils.smoothstep(walkerEvent.arrivalTime,1.8,4):0;
   const orchardCompanionLook=viewportAspect<.8?orchardLook*Math.max(walkBlend,farewellLook):0;
   windAudio.update({...state,shelter:treeShade});
+  for(const cue of sisterStory.cues)windAudio.cue(cue);
   const paintingRequested=(import.meta.env.DEV&&preview.painting)||(!(import.meta.env.DEV&&preview.natural)&&wantsPainting(paintingPreference,artistEvent.status,journey.themes.impressionist));
   if(!state.paused)paintBlend=THREE.MathUtils.damp(paintBlend,paintingRequested?1:0,1.2,dt);
   const paintingAmount=paintingWeight(s)*paintBlend;paintingWorld.update(paintingAmount);setPaintingScenery(paintingAmount);setPaintingVegetation(paintingAmount);
@@ -401,7 +504,7 @@ function frame(now) {
   scene.background.lerp(new THREE.Color('#afc4a9'),forestShade*.72).lerp(new THREE.Color('#e4d3a6'),gold*.28);
   scene.fog.color.copy(scene.background);
   scene.fog.near=65-forestShade*42;
-  scene.fog.far=220-forestShade*107;
+  scene.fog.far=220-forestShade*107+(modeSession.config.story?townEdgeWeight(s)*90:0);
   sky.cloud.material.color.set('#faf5db').lerp(new THREE.Color('#f2dfce'),paintingAmount);
   $('world').dataset.paintingAmount=paintingAmount.toFixed(3);
   if (model && Math.floor(s / CHUNK_LENGTH) !== lastChunk) { updateChunks();lastChunk = Math.floor(s / CHUNK_LENGTH); }
@@ -411,10 +514,12 @@ function frame(now) {
   if(Math.abs(state.lane)>roadHalfWidthAt(s))vehicle.position.y=groundAt(vehicle.position.x,-vehicle.position.z)+.025;
   const yaw = Math.atan2(-forward.z, forward.x) - state.turn * .10;
   vehicle.rotation.set(0, yaw, 0);
-  if (model) {
+  if(['arrival','photo'].includes(sisterStory.phase))vehicle.rotation.y=THREE.MathUtils.lerp(yaw,3.9,smooth01(sisterStory.time/2.4));
+  if (model && rider && wheels) {
     const joyfulLean=state.rideMode==='joyful'&&!state.walking&&!state.walkRequested;
     const lean=joyfulLean?THREE.MathUtils.clamp(-state.turn*.22,-.18,.18):-state.turn*.045;
-    const rollTarget=lean+(state.grassSlowing?Math.sin(elapsed*5)*.015:0);
+    const finalLean=['arrival','photo'].includes(sisterStory.phase)?smooth01((sisterStory.time-10.1)/.7)*.07:0;
+    const rollTarget=lean+(state.grassSlowing?Math.sin(elapsed*5)*.015:0)-finalLean;
     const roll=state.paused?model.rotation.x:THREE.MathUtils.damp(model.rotation.x,rollTarget,7,dt);
     model.rotation.set(roll, 0, Math.atan(grade+(frontHeight-rearHeight)/1.04));
     const coasting=s>LONG_HILL.crest&&s<LONG_HILL.end&&!state.fastRequested
@@ -423,7 +528,19 @@ function frame(now) {
     if(!state.paused){walkBlend=THREE.MathUtils.damp(walkBlend,state.walking?1:0,5,dt);walkPhase+=traveled/.62*Math.PI*2;}
     wheels.forEach(w => { w.rotation.z = wheelAngle; });crank.rotation.z = crankAngle;pedals.forEach(p => { p.rotation.z = -crankAngle; });
     steering.rotation.y = -state.turn * .12;
-    rider.update(crankAngle, steering.rotation.y, elapsed, state.speed,walkBlend,walkPhase,tumble.blend);
+    const storyWalk=storyIsHolding(sisterStory)?smooth01(sisterStory.time/1.3):0;
+    rider.update(crankAngle, steering.rotation.y, elapsed, state.speed,Math.max(walkBlend,storyWalk),walkPhase,tumble.blend,0,brotherGesture(sisterStory,modeSession.gaze));
+    rider.setBackpack(modeSession.config.backpack);
+    sisterActor.update(sisterStory,state,elapsed,dt);
+    storyBag.visible=modeSession.config.story&&sisterStory.bag==='handoff';
+    const bagTransfer=sisterStory.phase==='exchange'?smooth01((sisterStory.time-7.7)/1.3):0;
+    if(storyBag.visible){
+      storyBag.position.set(.12,.80,(sisterStory.side??-1)*.65);
+      const basketTarget=sisterActor.bag.getWorldPosition(new THREE.Vector3());
+      model.worldToLocal(basketTarget);storyBag.position.lerp(basketTarget,bagTransfer);
+      storyBag.scale.setScalar(THREE.MathUtils.lerp(1,.65,bagTransfer));storyBag.rotation.z=Math.sin(elapsed)*.03;
+    }
+
     // The rider has an independent transform; seat rigs remain on the supported bicycle.
     applyGrassPose(rider.root,tumble.blend,tumble.side);
     bicycleStand.visible=locked;
@@ -436,10 +553,10 @@ function frame(now) {
     look.set(roadX - 1.3, y + .95, -s - 3);
   } else if (state.view === 0) {
     const pondPullback=viewportAspect<.8?4.3*pondLook+1.8*orchardLook:0;
-    cameraDesired.copy(vehicle.position).addScaledVector(forward,-6.1-pondPullback).addScaledVector(right,Math.min(2.5,Math.max(.7,viewportAspect*1.45)));cameraDesired.y += 3.1;
+    cameraDesired.copy(vehicle.position).addScaledVector(forward,-6.1-pondPullback-fieldGroup*(viewportAspect<.8?6.8:3.3)).addScaledVector(right,Math.min(2.5,Math.max(.7,viewportAspect*1.45))*(1-fieldGroup*.65));cameraDesired.y += 3.1+.95*fieldGroup;
     // Keep the follow lens level relative to the rider so it reveals the grade
     // instead of pitching parallel to the road and visually flattening the hill.
-    look.copy(vehicle.position).addScaledVector(forward,5+5*pondLook+2*creekLook).addScaledVector(right,3.4*pondLook-1.25*orchardLook+2.45*creekPan);look.y += .85;
+    look.copy(vehicle.position).addScaledVector(forward,5+5*pondLook+2*creekLook).addScaledVector(right,3.4*pondLook-1.25*orchardLook+2.45*creekPan+fieldGroup*.85+fieldTurn*4.2);look.y += .85;
     cameraDesired.y+=.60*pondLook+.40*creekLook;
   } else if (state.view === 1) {
     const normalOffset = tunnelCameraOffset(s,viewportAspect);
@@ -451,20 +568,27 @@ function frame(now) {
     const passingLook=passingViewWeight(passingRide,s);
     const narrowFrame=1-THREE.MathUtils.smoothstep(viewportAspect,.70,1.20);
     const creekSideAim=THREE.MathUtils.lerp(creekLook,creekLook**1.5,narrowFrame);
-    const forwardLook=Math.max(villageLook,pondLook,.7*crestLight,orchardLook,passingLook,creekSideAim);
+    const forwardLook=Math.max(villageLook,pondLook,.7*crestLight,orchardLook,passingLook,fieldGroup,creekSideAim);
     // Pull back before looking down the creek so a narrow frame still includes the cyclist.
     const sidePullback=Math.max(forwardLook,narrowFrame*THREE.MathUtils.smoothstep(creekLook,0,.40));
     const sideOffset=THREE.MathUtils.lerp(offset,Math.min(2.6,Math.max(1.1,viewportAspect*1.8)),sidePullback);
     cameraDesired.copy(vehicle.position).addScaledVector(forward,THREE.MathUtils.lerp(.7,-5.5,sidePullback)).addScaledVector(right,sideOffset);
+    cameraDesired.addScaledVector(forward,-fieldGroup*(viewportAspect<.8?5:2));
     cameraDesired.y+=1.65+sidePullback*1.10+.55*pondLook;
     if(viewportAspect<.8)cameraDesired.y=Math.max(cameraDesired.y,groundAt(cameraDesired.x,-cameraDesired.z)+1.2);
     const creekSidePan=2.2*creekPan*THREE.MathUtils.lerp(1,.75*Math.sqrt(creekLook),narrowFrame);
     look.copy(vehicle.position).addScaledVector(forward,7.4*forwardLook)
-      .addScaledVector(right,4.8*pondLook-1.4*orchardLook+passingRide.side*1.5*passingLook+creekSidePan);look.y += 1.02;
+      .addScaledVector(right,4.8*pondLook-1.4*orchardLook+passingRide.side*1.5*passingLook+creekSidePan+2.4*fieldTurn);look.y += 1.02;
   } else {
     cameraDesired.copy(vehicle.position).addScaledVector(forward, -.4).addScaledVector(right,-.48*walkBlend);cameraDesired.y += 1.40;
-    look.copy(vehicle.position).addScaledVector(forward,15).addScaledVector(right,4.6*pondLook-1.4*orchardLook+3.1*creekPan-1.45*creekPortrait);look.y += 1.12+heightAt(s+15)-y;
+    look.copy(vehicle.position).addScaledVector(forward,15).addScaledVector(right,4.6*pondLook-1.4*orchardLook+3.1*creekPan-1.45*creekPortrait+3.2*fieldTurn);look.y += 1.12+heightAt(s+15)-y;
     cameraDesired.y+=.20*pondLook;
+  }
+  const vistaView=state.view===0&&!locked&&!state.walking?roadVistaCamera(s,viewportAspect):null;
+  if(vistaView?.weight>.001){
+    const vistaPosition=vehicle.position.clone().addScaledVector(forward,-vistaView.back).addScaledVector(right,vistaView.side);vistaPosition.y+=vistaView.height;
+    const at=s+vistaView.ahead,vistaLook=new THREE.Vector3(centerAt(at),heightAt(at)+.95,-at).addScaledVector(right,vistaView.pan);
+    cameraDesired.lerp(vistaPosition,vistaView.weight);look.lerp(vistaLook,vistaView.weight);
   }
   if(orchardCompanionLook>0){
     const laneRoom=Math.max(0,state.lane)*farewellLook;
@@ -493,6 +617,21 @@ function frame(now) {
     duckTurn.setFromUnitVectors(rideDirection,duckDirection).slerp(straight,1-duckWatchBlend);
     look.copy(cameraDesired).addScaledVector(rideDirection.applyQuaternion(duckTurn),10);
   }
+  // A gentle passing view of the clear bay; steering and the other view modes
+  // remain under the rider's control.
+  const waterBayView=state.view===0&&!locked?waterBayWeight(s):0;
+  if(waterBayView>.001){
+    const portrait=viewportAspect<.8;
+    const bayCamera=vehicle.position.clone().addScaledVector(forward,portrait?-14.5:-13).addScaledVector(right,-3);bayCamera.y+=portrait?6.8:6.6;
+    const bayLook=vehicle.position.clone().addScaledVector(forward,12).addScaledVector(right,portrait?8.5:11);bayLook.y+=.1;
+    cameraDesired.lerp(bayCamera,waterBayView);look.lerp(bayLook,waterBayView);
+  }
+  const riverBayView=state.view===0&&!locked&&!state.walking?riverBayCamera(s,viewportAspect):null;
+  if(riverBayView?.weight>.001){
+    const bayCamera=vehicle.position.clone().addScaledVector(forward,-riverBayView.back).addScaledVector(right,riverBayView.side);bayCamera.y+=riverBayView.height;
+    const bayLook=vehicle.position.clone().addScaledVector(forward,riverBayView.ahead).addScaledVector(right,riverBayView.pan);bayLook.y+=.3;
+    cameraDesired.lerp(bayCamera,riverBayView.weight);look.lerp(bayLook,riverBayView.weight);
+  }
   // Development-only shore inspection; never changes the riding camera or saved preferences.
   if(previewLake){cameraDesired.set(roadX+12,y+9,-s+7);look.set(roadX+39,-1.4,-s-14);}
   if(locked){
@@ -500,15 +639,47 @@ function frame(now) {
     cameraDesired.y=Math.max(cameraDesired.y,groundAt(cameraDesired.x,-cameraDesired.z)+1.2);
     look.copy(vehicle.position).addScaledVector(right,tumble.side*.9);look.y+=.55;
   }
-  if (rider) rider.setFirstPerson(state.started && state.view === 2&&!locked&&duckWatchBlend<.42&&orchardCompanionLook<.45);
-  const follow = firstFrame ? 1 : 1 - Math.exp(-dt * 5);
+  if(modeSession.gaze>.001){
+    // Keep the first nearby quiet subject until riding resumes, so a departing
+    // bird cannot snap the contemplative camera back to the opposite side.
+    roadsideGazeTarget??=roadsideLife.observationTarget(s);
+    const side=roadsideGazeTarget?.side??1;
+    const gazeCamera=vehicle.position.clone().addScaledVector(forward,-9).addScaledVector(right,-3*side);gazeCamera.y+=4.6;
+    cameraDesired.lerp(gazeCamera,modeSession.gaze);
+    const gazeLook=vehicle.position.clone().addScaledVector(forward,5);gazeLook.y+=1.1;
+    if(roadsideGazeTarget)gazeLook.lerp(new THREE.Vector3(roadsideGazeTarget.x,roadsideGazeTarget.y,roadsideGazeTarget.z),.72);
+    else gazeLook.addScaledVector(right,7);
+    look.lerp(gazeLook,modeSession.gaze);
+  }else roadsideGazeTarget=null;
+  if(modeSession.config.story&&['exchange','together'].includes(sisterStory.phase)){
+    const blend=sisterStory.phase==='exchange'?smooth01(sisterStory.time/1.5):.6;
+    const portrait=viewportAspect<.8;
+    const pairCamera=vehicle.position.clone().addScaledVector(forward,portrait?-10.5:-6.7).addScaledVector(right,portrait?4.3:-3.2);pairCamera.y+=portrait?4.8:3.1;
+    cameraDesired.lerp(pairCamera,blend);const pairLook=vehicle.position.clone().addScaledVector(forward,portrait?10:2.3).addScaledVector(right,portrait?-4.4:.75);pairLook.y+=1.05;look.lerp(pairLook,blend);
+  }
+  const campusView=modeSession.config.story&&viewportAspect<.8?smooth01((s-16820)/80)*(1-smooth01((s-17110)/90)):0;
+  if(campusView>.001){
+    const campusCamera=vehicle.position.clone().addScaledVector(forward,-14).addScaledVector(right,9);campusCamera.y+=6;
+    const campusLook=vehicle.position.clone().addScaledVector(forward,22).addScaledVector(right,-10);campusLook.y+=2;
+    cameraDesired.lerp(campusCamera,campusView);look.lerp(campusLook,campusView);
+  }
+  if (rider) rider.setFirstPerson(state.started && state.view === 2&&!locked&&!storyIsHolding(sisterStory)&&sisterStory.phase!=='together'&&modeSession.gaze<.1&&duckWatchBlend<.42&&orchardCompanionLook<.45);
+  // The shutter must use the fitted pose, including this frame's deformed hands.
+  const follow = firstFrame || (sisterStory.photoReady&&!photoTaken) ? 1 : 1 - Math.exp(-dt * 5);
   const baseFov = (state.started && state.view === 2&&!locked ? 58 : 48)+Math.max(0,Math.min(2,(state.speed-6)*.6));
   const ridingFov = sideZoom===1 || locked ? baseFov : THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov*.5))*sideZoom));
   const nearPondFov=watchingPondLens?8*THREE.MathUtils.smoothstep(s,2935,2944):0;
   const watchFov=viewportAspect<.8?53+nearPondFov:49;
   const creekPortraitFov=creekPortrait*(state.view===2?11:5);
-  const fieldOfView = THREE.MathUtils.lerp(ridingFov+pondLook*(viewportAspect<.8?13:2)+orchardLook*(viewportAspect<.8?7:2)+5*orchardCompanionLook+creekPortraitFov,watchFov,duckWatchBlend);
+  const townPortraitFov=modeSession.config.story&&viewportAspect<.8&&!['arrival','photo'].includes(sisterStory.phase)?townEdgeWeight(s)*7:0;
+  const fieldOfView = THREE.MathUtils.lerp(ridingFov+fieldGroup*(viewportAspect<.8?9:3)+pondLook*(viewportAspect<.8?13:2)+orchardLook*(viewportAspect<.8?7:2)+5*orchardCompanionLook+creekPortraitFov+townPortraitFov+waterBayView*(viewportAspect<.8?3:0)+(vistaView?.extraFov??0)*(vistaView?.weight??0),watchFov,duckWatchBlend);
   if (Math.abs(camera.fov-fieldOfView)>.001) { camera.fov = fieldOfView;camera.updateProjectionMatrix(); }
+  if(['arrival','photo'].includes(sisterStory.phase)){
+    const blend=smooth01(sisterStory.time/2.5),shot=arrivalCameraPose(roadX,y,s,camera.aspect,{
+      fov:camera.fov,subjects:[vehicle,sisterActor?.root],refreshBounds:sisterStory.photoReady&&!photoTaken,
+    });
+    cameraDesired.lerp(shot.position,blend);look.lerp(shot.target,blend);
+  }
   if(firstFrame)previousRidePosition.copy(vehicle.position);
   else translateRideCamera(camera.position,lookSmooth,previousRidePosition,vehicle.position);
   camera.position.lerp(cameraDesired, follow);lookSmooth.lerp(look, follow);camera.lookAt(lookSmooth);firstFrame = false;
@@ -522,23 +693,42 @@ function frame(now) {
   renderer.toneMappingExposure=.98*(1-tunnel.shade*.14);
   if(import.meta.env.DEV){$('world').dataset.tunnelSeason=tunnel.name;$('world').dataset.tunnelShade=tunnel.shade.toFixed(3);}
   sun.position.set(roadX - 30 - gold*6, y + 45 - gold*14, -s - 25 + forest*6*Math.sin(s*.015));sun.target.position.copy(vehicle.position);
+  const darkness=atmosphere.update(modeSession,state,sisterStory,{sun,ambientLight,renderer});
+  const riverChapter=riverChapterAt(s);
+  ambientLight.intensity*=1-riverChapter.shade*.14;
+  sun.intensity*=1-riverChapter.shade*.12;
+  const vistaFog=roadVistaFog(scene.fog,s,{weather:modeSession.weather,wander:modeSession.config.loop,darkness});scene.fog.near=vistaFog.near;scene.fog.far=vistaFog.far;
+  const vistaState=roadVista.update(state,elapsed,{weather:modeSession.weather,wander:modeSession.config.loop,darkness});
+  if(import.meta.env.DEV)$('world').dataset.roadVista=String(vistaState.active);
+  updateWetlandWater(elapsed,{darkness,sunIntensity:sun.intensity});
+  updateWetlandLife(chunks.values(),elapsed);
+  updateRiverChapterScenery(chunks.values(),elapsed);
+  const roadsideCounts=roadsideLife.update(state,elapsed,{night:darkness,lap:modeSession.laps});
+  if(import.meta.env.DEV){$('world').dataset.roadsidePheasants=roadsideCounts.pheasants;$('world').dataset.roadsideBirds=roadsideCounts.birds;}
+  setWatersideLighting({darkness,skyColor:scene.background,sunIntensity:sun.intensity,weather:modeSession.config.loop});
+  const eatingInside=sisterStory.phase==='arrival'&&sisterStory.time>=3&&sisterStory.time<6.4;
+  vehicle.visible=!eatingInside;if(eatingInside&&sisterActor)sisterActor.root.visible=false;
+  noodleShop.update(modeSession.config.story&&s>19760,darkness,elapsed,['arrival','photo'].includes(sisterStory.phase)&&sisterStory.time>4,eatingInside);
   hudTick += dt;
   if (hudTick > .15) {
     routeMap.update(s);
     const avenue = OPENING_AVENUES.find(({start,end})=>s>=start && s<end);
-    const place = s<START_COURTYARD.to ? '起点小院' : lakeLook>.25 ? '清湖岸边' : forest>.30 ? '森林小径' : avenue?.label ?? landscape.label;
-    $('place-name').textContent=tumble.phase==='slowing'?'草地松软 · 可以回到小路':s>=ROUTE_LENGTH?'抵达湖湾 · 10 km':place+' · '+(roadSurface(s,state.lane).roughness>.5?'路边碎石':'慢慢骑行');
+    const place = s<START_COURTYARD.to ? '起点小院' : riverChapter.weight>.35 ? riverChapter.name : (vistaView?.weight??0)>.5 ? '云影远路' : lakeLook>.25 ? '清湖岸边' : forest>.30 ? '森林小径' : avenue?.label ?? landscape.label;
+    $('place-name').textContent=tumble.phase==='slowing'?'草地松软 · 可以回到小路':s>=20000?'小镇面馆':place+' · '+(roadSurface(s,state.lane).roughness>.5?'路边碎石':'慢慢骑行');
     $('speed').textContent = Math.round(state.speed * 3.6);$('distance').innerHTML = `${(s / 1000).toFixed(2)} <small>km</small>`;
+    $('world').dataset.sisterGap=(state.distance-sisterStory.s).toFixed(2);
     $('world').dataset.walking=String(state.walking);$('world').dataset.walkBlend=walkBlend.toFixed(3);
     $('world').dataset.distance = s.toFixed(2);$('world').dataset.speed = state.speed.toFixed(2);$('world').dataset.paused = String(state.paused);$('world').dataset.chunks = chunks.size;
     hudTick = 0;
   }
   camera.getWorldDirection(audioForward);audioUp.set(0,1,0).applyQuaternion(camera.quaternion);
-  windAudio.updateScene(camera.position,audioForward,audioUp,[...chunks.values()].flatMap(chunk=>chunk.userData.birdPerches || []),state);
+  windAudio.updateScene(camera.position,audioForward,audioUp,birdPerches,state);
   const wildlife=updateWildlife(chunks.values(),elapsed,camera.position);
   $('world').dataset.birds=wildlife.birds;$('world').dataset.bees=wildlife.bees;
   if(import.meta.env.DEV)$('world').dataset.vergeInsects=String(wildlife.insects);
   animalSceneInteraction.update();
   renderer.render(scene, camera);
+  if(sisterStory.photoReady&&!photoTaken){photoTaken=true;modeUI.photo(renderer,scene,camera);pause(true);}
+
 }
 requestAnimationFrame(frame);

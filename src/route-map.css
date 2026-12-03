@@ -1,0 +1,83 @@
+.route-map-toggle.route-map-toggle{position:static;inset:auto;transform:none;min-height:42px;padding:10px 16px;letter-spacing:.04em;pointer-events:auto}
+.route-map.route-map{width:min(1050px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:hidden;padding:0;background:#faf8ed;box-shadow:0 24px 90px #263d3029}
+.route-map.route-map[open]{display:flex;flex-direction:column}
+.route-map .route-map-head{flex-shrink:0;padding:18px 24px 13px;gap:16px}
+.route-map .route-map-head h2{margin:0 0 3px;font-weight:400}
+.route-map .route-map-close{min-height:44px}
+.route-map .route-map-selection{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 20px;flex-shrink:0;padding:15px 24px;border-bottom:1px solid #dce3cf;border-left:4px solid var(--route-accent,#a69777);background:linear-gradient(110deg,#f0f2e4,#f7f5e9)}
+.route-map .route-map-selection-copy>span{display:block;font-size:10px;color:#6f7b64;letter-spacing:.08em;margin-bottom:5px}
+.route-map .route-map-selected-name{font:21px/1.3 "Songti SC","STSong",serif;font-weight:400;display:inline-block;margin-right:18px}
+.route-map .route-map-selection-copy label{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:#65745c;white-space:nowrap}
+.route-map .route-map-selection-copy input{display:inline-block;width:94px;max-width:94px;min-width:0;font-family:inherit;font-size:15px;line-height:1.4;padding:7px 8px;margin:0;background:#fffef6}
+.route-map .route-map-depart{min-height:46px;min-width:152px;padding:12px 18px;background:#405c43;color:#fff9e8;border-radius:8px;font-size:13px;white-space:nowrap}
+.route-map .route-map-depart:hover:not(:disabled){background:#526f51}
+.route-map .route-map-depart:disabled{opacity:.55;cursor:default}
+.route-map .route-map-scene{grid-column:1/-1;margin:2px 0 0;font:15px/1.65 "Songti SC","STSong",serif;color:#52634d;letter-spacing:.05em}
+.route-map .route-map-depart-description,.route-map .route-map-depart-status{grid-column:1/-1;margin:0;font-size:11px;line-height:1.6;letter-spacing:0}
+.route-map .route-map-depart-status:empty{display:none}
+.route-map .route-map-depart-status{color:#7a5734}
+.route-map .route-map-scroll{min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;padding:18px 24px 24px;overscroll-behavior:contain}
+.route-map .route-map-places h3{font-size:12px;font-weight:400;margin:0 0 10px;color:#65745c}
+.route-map .route-map-destinations{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.route-map .route-map-destinations button{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0;min-height:44px;padding:10px;border:1px solid #d8dfca;background:#f6f7ec;text-align:left}
+.route-map .route-map-destinations button span{font-size:12px;white-space:nowrap}
+.route-map .route-map-destinations button small{font-size:10px;white-space:nowrap}
+.route-map .route-map-destinations button[aria-pressed=true]{background:#e8dec0;border-color:#b7a16b}
+.route-map .route-map-position{margin:16px 0 7px;letter-spacing:0}
+.route-map .route-map-canvas{margin:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;background:linear-gradient(140deg,#eef1e3,#f6f1e0);border:1px solid #e2e5d5;border-radius:12px}
+.route-map .route-map-canvas svg{min-width:700px;max-height:none;max-width:100%;height:auto;cursor:crosshair}
+.route-map .route-map-canvas:after{content:none}
+.route-map .route-map-road.is-selected{stroke-width:12;filter:drop-shadow(0 2px 2px #6c75532b)}
+.route-map .route-map-canvas [role=button]:focus-visible{stroke:#b5a06b66;stroke-width:16;outline:none}
+.route-map .route-map-sights>summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:12px;color:#65745c}
+.route-map .route-map-terminal{font-size:11px;fill:#728067;letter-spacing:.06em}
+.route-map .route-map-map-hint{font-size:11px;line-height:1.7;letter-spacing:0;margin:8px 0}
+.route-map .route-map-events{margin-bottom:18px;color:#708064}
+.route-map .route-map-notebook{border-top:1px solid #dce3cf;padding-top:4px}
+.route-map .route-map-notebook>summary{font-size:13px;cursor:pointer;padding:13px 0;min-height:44px}
+.route-map .route-map-note-count{font-size:11px;color:#758169}
+.route-map .route-map-editor{padding-top:9px;min-width:0}
+.route-map .route-map-editor>*{min-width:0}
+.route-map .route-map-note-at{font-size:11px;line-height:1.6;letter-spacing:0;margin:0 0 10px}
+.route-map .route-map-notes{max-height:300px}
+.route-map button:focus-visible,.route-map input:focus-visible,.route-map textarea:focus-visible,.route-map summary:focus-visible{outline:2px solid #9a783e;outline-offset:3px}
+@media(max-width:760px){
+ .route-map .route-map-destinations{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .route-map .route-map-destinations button{flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px}
+ .route-map .route-map-selection-copy>strong{display:block;margin:0 0 7px}
+}
+@media(max-width:480px){
+ .route-map.route-map{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:13px}
+ .route-map .route-map-head{padding:13px 14px 10px;gap:8px}
+ .route-map .route-map-head h2{font-size:21px}
+ .route-map .route-map-head small{font-size:10px}
+ .route-map .route-map-head button{font-size:11px;padding:8px 10px}
+ .route-map .route-map-selection{padding:12px 14px;gap:7px 10px}
+ .route-map .route-map-selected-name{font-size:20px}
+ .route-map .route-map-selection-copy label{gap:5px}
+ .route-map .route-map-selection-copy input{width:80px;max-width:80px}
+ .route-map .route-map-depart{min-width:122px;padding:11px 10px;font-size:12px}
+ .route-map .route-map-scroll{padding:14px 14px 20px}
+ .route-map .route-map-destinations{gap:6px}
+ .route-map .route-map-destinations button{padding:8px}
+ .route-map .route-map-destinations button span{font-size:11px}
+ .route-map .route-map-editor{grid-template-columns:1fr;gap:20px}
+}
+@media(max-width:650px){
+ .route-map .route-map-canvas{overflow-x:hidden;touch-action:pan-y}
+ .route-map .route-map-canvas svg.is-portrait{display:block;min-width:0;width:100%;max-width:100%;height:auto}
+ .route-map .is-portrait .route-map-region{font-size:15px;letter-spacing:.06em}
+ .route-map .is-portrait .route-map-km{font-size:11px;fill:#7d876f}
+ .route-map .route-map-scene{font-size:13px;line-height:1.6}
+}
+@media(max-height:480px){
+ .route-map.route-map{max-height:calc(100dvh - 12px)}
+ .route-map .route-map-head{padding:8px 14px}
+ .route-map .route-map-head h2{font-size:18px}
+ .route-map .route-map-head small,.route-map .route-map-selection-copy>span{display:none}
+ .route-map .route-map-scene{display:none}
+ .route-map .route-map-selection{padding:8px 14px}
+ .route-map .route-map-selected-name{display:inline-block;margin:0 14px 0 0}
+ .route-map .route-map-selection-copy input{padding:5px 7px}
+ .route-map .route-map-depart{min-height:40px;padding:8px 14px}
+}

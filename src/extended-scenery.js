@@ -1,11 +1,14 @@
-import {scenicProfile,scenicFlowerWeight} from './scenic-rhythm.js';
+import {FIELD_RIDE,fieldLane,farmTrackClearance} from './field-ride.js';
+import {scenicProfile,scenicFlowerWeight,vergeSceneAt} from './scenic-rhythm.js';
 import {inGrassZone,visibleGroundAt} from './grass-tumble.js';
 import * as THREE from 'three';
-import {CLEAR_LAKE,FOREST_RIDE,centerAt,forestGladeAt,forestGoldAt,forestRideWeight,groundAt,heightAt,extendedLandscapeAt,extendedWaterAt,CHUNK_LENGTH,ROAD_HALF_WIDTH,rng} from './route.js';
-import {plantInstances} from './vegetation.js';
+import {EXTENDED_REGIONS,regionWeight,CLEAR_LAKE,FOREST_RIDE,centerAt,forestGladeAt,forestGoldAt,forestRideWeight,groundAt,heightAt,extendedLandscapeAt,extendedWaterAt,CHUNK_LENGTH,ROAD_HALF_WIDTH,rng} from './route.js';
+import {applyVegetationBreeze,plantInstances} from './vegetation.js';
 import {paintSurface} from './painterly.js';
 import {WALKER,walkerLane,smooth,orchardPathExcludes} from './orchard-walk.js';
 import {addCreekWater,addClearLakeWater} from './creek.js';
+import {creekStones} from './creek-life.js';
+import {riverFieldPlanting} from './habitat-planting.js';
 
 // Original low-poly field props; vegetation uses the existing licensed CC0 library.
 const material=(color,extra={})=>new THREE.MeshStandardMaterial({color,roughness:1,...extra});
@@ -81,12 +84,21 @@ function orchardWalkway(group,index){
   box(.74,.58,.08,.67,1.37,1.32,stone);
   for(const z of [-.72,.72])box(3.7,.12,1.58,0,2.34,z,shedRoof).rotation.x=z>0?.24:-.24;
 }
-function wheatGeometry(){
+function wheatGeometry(distant=false){
   const positions=[],indices=[];
   const vertex=(x,y,z)=>{positions.push(x,y,z);return positions.length/3-1;};
   // Three slightly splayed stalks per tuft, with rounded, short segmented ears.
   // A four-sided cross section gives body from every angle without flat arrow cards.
   for(const [dx,dz,dy] of [[-.18,.03,0],[.16,.12,-.08],[.02,-.18,.04]]) {
+    if(distant){
+      // A crossed silhouette is enough for each slender ear across the field.
+      for(const [x,z] of [[.068,0],[0,.068]]){
+        const n=positions.length/3;
+        vertex(dx,0,dz);vertex(dx+.05-x,.78+dy,dz-z);vertex(dx+.05,.98+dy,dz);
+        vertex(dx+.05+x,.80+dy,dz+z);indices.push(n,n+1,n+2,n,n+2,n+3);
+      }
+      continue;
+    }
     for(const angle of [0,Math.PI/2]) {
       const a=Math.cos(angle)*.012,b=Math.sin(angle)*.012;
       const n=positions.length/3;
@@ -104,21 +116,83 @@ function wheatGeometry(){
   }
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();return g;
 }
+const wheatMaterial=material('#ffffff',{side:THREE.DoubleSide});
+applyVegetationBreeze(wheatMaterial,.26);
+const wheatRegion=EXTENDED_REGIONS.find(region=>region.key==='wheat');
+// The new river fields reuse the same seed-head geometry and wind shader.
+export function addRiverField(group,index){
+  const {near,far,young}=riverFieldPlanting(index);
+  batch(group,'River grain near',wheatGeometry(),wheatMaterial,near);
+  batch(group,'River grain distance',wheatGeometry(true),wheatMaterial,far);
+  plantInstances(group,'Grass_Large_Extruded',young);
+}
 function fields(group,index) {
-  const random=rng(index*617+57),wheat=[],bales=[];
+  const start=index*CHUNK_LENGTH;
+  if(start+CHUNK_LENGTH<=wheatRegion.start-90||start>=wheatRegion.end+90)return;
+  const random=rng(index*617+57),wheat=[],distantWheat=[],bales=[];
   for(let i=0;i<6500;i++) {
-    const s=(index+random())*CHUNK_LENGTH,e=extendedLandscapeAt(s);if(random()>e.wheat)continue;
+    const s=(index+random())*CHUNK_LENGTH;if(random()>regionWeight(s,wheatRegion))continue;
     const side=i%2?1:-1,d=6+random()*64;
     // Plant strips leave visible winding green drainage gaps between fields.
     if(Math.sin(s*.014+d*.035)>.93||d>48&&side===-1)continue;
     const x=centerAt(s)+side*d,h=.72+.12*Math.sin(s*.07+d*.13)+random()*.18;
-    wheat.push({...point(x,s,1.0+random()*.25,h,['#c6b47a','#d5c28a','#bda870'][i%3]),rot:[0,random()*Math.PI,0]});
+    if(!farmTrackClearance(x,s,.4))continue;
+    const verge=vergeSceneAt(s);
+    // A margin of grass or flowers reads as its own scene between the wheat blocks.
+    if(verge?.side===side&&d<6+verge.strength*(11+2*Math.sin(s*.086)))continue;
+    const patch=d>24?distantWheat:wheat;
+    patch.push({...point(x,s,1.0+random()*.25,h,['#c6b47a','#d5c28a','#bda870'][i%3]),rot:[0,random()*Math.PI,0]});
   }
-  batch(group,'Golden wheat fields',wheatGeometry(),crop,wheat);
+  batch(group,'Golden wheat fields',wheatGeometry(),wheatMaterial,wheat);
+  batch(group,'Distant wheat ears',wheatGeometry(true),wheatMaterial,distantWheat);
   for(const [s,side,d]of [[4450,-1,16],[4585,1,25],[4850,-1,21],[5020,1,34]])if(Math.floor(s/CHUNK_LENGTH)===index) {
     const x=centerAt(s)+side*d,y=groundAt(x,s);bales.push({pos:[x,y+.85,-s],scale:[.85,1.8,.85],rot:[0,0,Math.PI/2]});
   }
   batch(group,'Gathered hay rolls',new THREE.CylinderGeometry(1,1,1,12),wood,bales);
+}
+const farmSoil=material('#bcb08a',{vertexColors:true});
+function farmTurnoff(group,index){
+  const start=index*CHUNK_LENGTH,end=start+CHUNK_LENGTH;
+  if(end<=FIELD_RIDE.entry-10||start>=FIELD_RIDE.barn+5)return;
+  for(const side of [0,1]){
+    const from=Math.max(start,FIELD_RIDE.entry-10),last=side?FIELD_RIDE.barn+5:FIELD_RIDE.fork+8;
+    const to=Math.min(end,last),positions=[],colors=[],indices=[];
+    if(from>=to)continue;
+    for(let s=from;s<=to;s++){
+      const width=(side?1.15:.95)*smooth(FIELD_RIDE.entry-10,FIELD_RIDE.entry+3,s)*
+        (side?1:1-smooth(last-16,last,s));
+      const lane=fieldLane(s,side);
+      for(const across of [-1,-.58,0,.58,1]){
+        const x=centerAt(s)+lane+across*width*(1+.065*Math.sin(s*.53));
+        const worn=Math.abs(across)===.58?.99:.89+.035*Math.sin(s*.38+across*2);
+        colors.push(worn,worn,Math.abs(across)===.58?worn:worn*.91);
+        positions.push(x,visibleGroundAt(x,s)+.026,-s);
+      }
+      if(s<to)for(let col=0;col<4;col++){
+        const a=(s-from)*5+col;indices.push(a,a+1,a+5,a+1,a+6,a+5);
+      }
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    g.setIndex(indices);g.computeVertexNormals();
+    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    const path=new THREE.Mesh(g,farmSoil);path.name='Farm wheel track';path.receiveShadow=true;group.add(path);
+  }
+  const s=FIELD_RIDE.barn;
+  if(start>s||end<=s)return;
+  const x=centerAt(s)+fieldLane(s,1),y=visibleGroundAt(x,s);
+  const posts=[],hay=[],roof=[];
+  for(const dx of [-2.35,2.35])for(const ds of [-2.5,2.5]){
+    const foot=visibleGroundAt(x+dx,s+ds)-.12;
+    posts.push({pos:[x+dx,(foot+y+2.95)/2,-s-ds],scale:[.14,y+2.95-foot,.14]});
+  }
+  for(const side of [-1,1])roof.push({pos:[x+side*1.29,y+3.04,-s],scale:[2.70,.15,5.8],rot:[0,0,-side*.21]});
+  for(const [dx,ds] of [[1.45,.8],[1.45,-.7],[-1.38,1.5]]){
+    hay.push({pos:[x+dx,visibleGroundAt(x+dx,s+ds)+.53,-s-ds],scale:[.57,1.08,.57],rot:[0,0,Math.PI/2],color:'#d2b87b'});
+  }
+  batch(group,'Hay shelter posts',new THREE.BoxGeometry(1,1,1),wood,posts);
+  batch(group,'Hay shelter roof',new THREE.BoxGeometry(1,1,1),shedRoof,roof).castShadow=true;
+  batch(group,'Fresh hay under cover',new THREE.CylinderGeometry(1,1,1,12),crop,hay);
 }
 function sideWater(group,index) {
   if((index+1)*CHUNK_LENGTH<=9150)return;
@@ -145,14 +219,20 @@ function creekBank(group,index){
   const start=index*CHUNK_LENGTH,end=start+CHUNK_LENGTH;
   if(extendedWaterAt(start)?.kind!=='river'&&extendedWaterAt(end)?.kind!=='river')return;
   addCreekWater(group,index);
-  const rocks=[],grasses=[],blooms=[],trees=[],alders=[],random=rng(index*1439+791);
-  const rockColors=['#969582','#b4ac98','#797d6f','#a2987e'];
-  for(let s=Math.ceil((start-6)/15)*15+6;s<end;s+=15){
+  const rocks=[],boulders=[],shingle=[],grasses=[],blooms=[],trees=[],alders=[],random=rng(index*1439+791);
+  const rockColors=['#969582','#b4ac98','#797d6f','#a2987e','#87958b','#c0b7a1'];
+  for(const {s,u,seed} of creekStones(start,end)){
     const w=extendedWaterAt(s);
     if(!w||w.strength<.75)continue;
-    const x=centerAt(s)+w.offset+.40*w.halfWidth*Math.sin(s*.19);
+    const x=centerAt(s)+w.offset+(u*2-1)*w.halfWidth;
     const bed=groundAt(x,s),depth=Math.max(0,w.level-bed);
-    rocks.push({pos:[x,bed+depth*.6,-s],scale:[.48+random()*.25,depth*.48+.22,.6+random()*.28],rot:[.12,random()*6,.22],color:rockColors[0]});
+    const h=depth*.52+.14+seed*.16;
+    boulders.push({pos:[x,bed+h*.86,-s],scale:[.38+seed*.55,h,.43+random()*.69],
+      rot:[(random()-.5)*.25,random()*6.28,(random()-.5)*.3],color:rockColors[Math.floor(random()*rockColors.length)]});
+    if(seed>.62){
+      const smallX=x+.6,smallS=s+.9,y=groundAt(smallX,smallS);
+      rocks.push({pos:[smallX,y+.14,-smallS],scale:[.30,.25,.46],rot:[.1,seed*6,-.2],color:rockColors[2]});
+    }
   }
   for(let i=0;i<255;i++){
     const s=start+random()*CHUNK_LENGTH,w=extendedWaterAt(s);
@@ -167,7 +247,18 @@ function creekBank(group,index){
     }
     if(i%4!==0||Math.sin(s*.59+side*2.8)<-.34)continue;
     const pebbleX=bank-side*(random()*.95+.08),pebbleY=groundAt(pebbleX,s),radius=.09+random()*.23;
-    rocks.push({pos:[pebbleX,pebbleY+.02,-s],scale:[radius,radius*.55,radius*.82],rot:[0,random()*6.28,.18],color:rockColors[i%rockColors.length]});
+    (i%3===0?shingle:rocks).push({pos:[pebbleX,pebbleY+.02,-s],
+      scale:[radius*(.8+random()*.7),radius*(.27+random()*.42),radius*(.7+random()*.6)],
+      rot:[random()*.24,random()*6.28,random()*.2],color:rockColors[Math.floor(random()*rockColors.length)]});
+  }
+  // Scattered gravel bars alternate with open sandy beds, rather than one repeated stone row.
+  for(let i=0;i<100;i++){
+    const s=start+random()*CHUNK_LENGTH,w=extendedWaterAt(s);
+    if(w?.kind!=='river'||w.strength<.72||Math.sin(s*.19)+.6*Math.sin(s*.067)<.05)continue;
+    const u=.12+random()*.76,x=centerAt(s)+w.offset+(u*2-1)*w.halfWidth,y=groundAt(x,s);
+    const r=.04+random()**2*.17;
+    shingle.push({pos:[x,y+r*.18,-s],scale:[r,r*(.25+random()*.26),r*(.65+random()*.55)],
+      rot:[random()*.2,random()*6.28,0],color:rockColors[Math.floor(random()*rockColors.length)]});
   }
   for(let s=Math.ceil(start/7)*7;s<end;s+=7){
     const w=extendedWaterAt(s);
@@ -184,7 +275,17 @@ function creekBank(group,index){
       trees.push({...point(x,s,h*.87,h,'#a6b884'),rot:[0,random()*6.28,0]});
     }
   }
-  batch(group,'Creek stones and shallow pebbles',new THREE.IcosahedronGeometry(1,1),stone,rocks);
+  const boulderGeometry=new THREE.IcosahedronGeometry(1,1),vertices=boulderGeometry.attributes.position;
+  // Deform by position, preserving coincident vertices so there are no cracks in the silhouette.
+  for(let i=0;i<vertices.count;i++){
+    const x=vertices.getX(i),y=vertices.getY(i),z=vertices.getZ(i);
+    const weathering=1+.13*Math.sin(x*5.4+y*3.3+z*4.8)+.06*Math.sin(z*9-x*3);
+    vertices.setXYZ(i,x*weathering,y*weathering,z*weathering);
+  }
+  boulderGeometry.computeVertexNormals();
+  batch(group,'Weathered creek boulders',boulderGeometry,stone,boulders);
+  batch(group,'Rounded creek cobbles',new THREE.IcosahedronGeometry(1,1),stone,rocks);
+  batch(group,'Flat creek shingle and submerged gravel',new THREE.DodecahedronGeometry(1,0),stone,shingle);
   plantInstances(group,'Grass_Large_Extruded',grasses);
   plantInstances(group,'Flower_2_Clump',blooms);
   plantInstances(group,'MeadowBroadleaf',trees);
@@ -227,6 +328,7 @@ function clearLakeBank(group,index,groundMesh){
 const forestWood=material('#a18c6d'),needles=material('#a6b78b',{flatShading:true,vertexColors:true});
 const autumnLeaves=material('#ffffff',{flatShading:true});
 const fernMaterial=material('#8aa760',{side:THREE.DoubleSide});
+applyVegetationBreeze(fernMaterial,.30);
 
 function pineBoughGeometry(){
   const positions=[],colors=[],indices=[];
@@ -366,13 +468,14 @@ function groves(group,index) {
     if(w&&groundAt(x,s)<w.level+.25)continue;
     if(w&&w.kind!=='bay'&&side>0&&d<w.offset+w.halfWidth+4)continue;
     const h=e.valley> .5?10+random()*8:3+random()*3.4;
+    if(!farmTrackClearance(x,s,h*.65))continue;
     trees[i%5].push({...point(x,s,h*(e.valley>.5?.67:1.12),h,e.valley>.5?['#84a78f','#73977b','#9bb89b'][i%3]:'#b3c69a'),rot:[0,random()*6.28,0]});
   }
   trees.forEach((p,i)=>plantInstances(group,`BirchTree_${i+1}`,p));
   for(let i=0;i<760;i++){
     const s=(index+random())*CHUNK_LENGTH,e=extendedLandscapeAt(s),side=i%2?1:-1,d=2.7+random()**1.3*40,x=centerAt(s)+side*d,w=extendedWaterAt(s);
     if(w&&groundAt(x,s)<w.level+.18)continue;
-    if(orchardPathExcludes(x,s,-.73))continue;
+    if(orchardPathExcludes(x,s,-.73)||!farmTrackClearance(x,s,.15))continue;
     // Sparse ridge grass and carpet-like valley understory have different silhouettes.
     if(random()>(.75-e.wheat*.40-e.ridge*.40))continue;
     const restingStrip=inGrassZone(s)&&d<5.5;
@@ -428,5 +531,5 @@ function landmarks(group,index){
 }
 export function addExtendedScenery(group,index,groundMesh){
   group.name=`Countryside_${index}`;group.userData.landscape=extendedLandscapeAt(index*CHUNK_LENGTH+32).label;
-  orchard(group,index);orchardWalkway(group,index);fields(group,index);sideWater(group,index);creekBank(group,index);clearLakeBank(group,index,groundMesh);forestRide(group,index,groundMesh);groves(group,index);terraces(group,index);landmarks(group,index);
+  orchard(group,index);orchardWalkway(group,index);fields(group,index);farmTurnoff(group,index);sideWater(group,index);creekBank(group,index);clearLakeBank(group,index,groundMesh);forestRide(group,index,groundMesh);groves(group,index);terraces(group,index);landmarks(group,index);
 }

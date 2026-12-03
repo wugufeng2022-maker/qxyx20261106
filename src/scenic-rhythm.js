@@ -1,3 +1,4 @@
+import {farmTrackClearance} from './field-ride.js';
 import {courtyardExcludes} from './start-courtyard.js';
 import {tunnelExcludes} from './flower-tunnel.js';
 import {catYardExcludes} from './village-cat-site.js';
@@ -39,7 +40,7 @@ export function scenicProfile(s){
 // Shared exclusion for new vegetation, with a radius for large crowns. The old
 // encounter footprints stay open; the grass resting strip gets an extra margin.
 export function scenicClear(x,s,radius=0){
- if(courtyardExcludes(x,s,radius)||catYardExcludes(x,s,radius)||tunnelExcludes(x,s,radius)||orchardPathExcludes(x,s,radius))return false;
+ if(!farmTrackClearance(x,s,radius)||courtyardExcludes(x,s,radius)||catYardExcludes(x,s,radius)||tunnelExcludes(x,s,radius)||orchardPathExcludes(x,s,radius))return false;
  const d=x-centerAt(s),margin=radius*1.2;
  if(Math.abs(d)<3.1+margin||inGrassZone(s)&&Math.abs(d)<5.5+margin)return false;
  for(const at of [s-radius,s,s+radius]){
@@ -87,8 +88,61 @@ export function scenicPlants(index){
  }
  return {trees,shrubs,flowers};
 }
+// Short, asymmetric verge scenes between the established landmarks. Each row has
+// a different silhouette, palette and setback. Stations without a row already
+// have a set piece such as the village arbor, duck pond, creek or forest glade.
+const VERGE_SCENES = [
+  [390,-1,38,7,'cream'], [566,1,42,9,'silvery'], [824,-1,35,6,'blue'],
+  [1243,-1,30,7,'rose'], [1718,1,42,9,'silvery'],
+  [1948,1,31,6,'cream'], [2156,-1,39,8,'fern'], [2374,1,42,8,'silvery'],
+  [2710,-1,50,8,'blue'], [3188,1,38,7,'cream'],
+  [3409,-1,46,8,'fern'], [3868,1,57,8,'rose'], [4078,-1,48,6,'cream'],
+  [4548,1,65,6,'silvery'], [4772,-1,56,6,'blue'], [4992,1,61,6,'cream'],
+  [5215,-1,47,7,'fern'], [5672,-1,55,6,'silvery'], [5898,-1,49,6,'rose'],
+  [6260,-1,40,6,'fern'],
+  [7468,-1,66,7,'blue'], [7687,1,44,7,'silvery'], [7932,-1,50,8,'fern'],
+  [8369,1,66,8,'cream'], [8609,-1,51,6,'silvery'], [9062,1,50,8,'fern'],
+  [9286,-1,60,7,'blue'], [9504,-1,57,7,'rose'], [9734,-1,42,7,'cream'], [9940,-1,44,8,'silvery'],
+];
+const VERGE_PLANTS = {
+  cream:{soil:[.08,.055,.014],flower:1,grass:'#bbc891',bloom:'#fff5cc',height:.45,cover:.62},
+  rose:{soil:[-.045,.024,.047],flower:3,grass:'#a6bd8d',bloom:'#f2b6c7',height:.55,cover:.74},
+  blue:{soil:[-.14,.035,.14],flower:4,grass:'#9ebca5',bloom:'#c5d5ff',height:.51,cover:.66},
+  silvery:{soil:[.04,.068,.095],grass:'#c1c99c',height:.66,cover:.80},
+  fern:{soil:[-.15,-.045,-.025],grass:'#8da976',height:.56,cover:.83},
+};
+export function vergeSceneAt(s){
+  const site=VERGE_SCENES.find(([at,,length])=>Math.abs(s-at)<length);
+  if(!site)return null;
+  const [at,side,length,setback,kind]=site;
+  const t=Math.abs(s-at)/length;
+  return {side,setback,kind,strength:1-smooth(t),soil:VERGE_PLANTS[kind].soil};
+}
+export function scenicVerge(index){
+  const grass=[],flowers=[],start=index*CHUNK_LENGTH;
+  if(!VERGE_SCENES.some(([at,,length])=>at+length>start&&at-length<start+CHUNK_LENGTH))return {grass,flowers};
+  const random=rng(index*2239+587);
+  for(let i=0;i<120;i++){
+    const s=start+random()*CHUNK_LENGTH,site=vergeSceneAt(s);
+    if(!site)continue;
+    const style=VERGE_PLANTS[site.kind],side=i%7===0?-site.side:site.side;
+    const d=site.setback+(random()-.28)*(2.9+site.strength*4.7)+1.05*Math.sin(s*.13);
+    const x=centerAt(s)+side*d;
+    if(random()>site.strength*style.cover*(side===site.side?1:.36)||!scenicClear(x,s,.6))continue;
+    const bloom=style.flower!==undefined&&random()>.34;
+    const h=style.height*(.65+random()*.63);
+    const weight=bloom?h*1.12:h*.78;
+    const p={pos:[x,scenicPlantBase(x,s,.09),-s],scale:[weight,h,weight],
+      rot:[0,random()*Math.PI*2,0],color:bloom?style.bloom:style.grass};
+    if(bloom)flowers.push({...p,kind:style.flower});
+    else grass.push(p);
+  }
+  return {grass,flowers};
+}
 export function addScenicRhythm(group,index){
- const plants=scenicPlants(index);
+ const plants=scenicPlants(index),verge=scenicVerge(index);
+ plants.flowers.push(...verge.flowers);
+ plantInstances(group,'Grass_Large_Extruded',verge.grass);
  plantInstances(group,'MeadowBroadleaf',plants.trees);plantInstances(group,'MeadowShrub',plants.shrubs);
  for(let i=0;i<5;i++)plantInstances(group,`Flower_${i+1}_Clump`,plants.flowers.filter(p=>p.kind===i));
  group.userData.scenicBeat=scenicProfile(index*CHUNK_LENGTH+32).name;

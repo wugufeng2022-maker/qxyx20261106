@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import {centerAt,slopeAt,tangentAt} from './route.js';
+import {centerAt,heightAt,roadHalfWidthAt,roadRelief,slopeAt,tangentAt} from './route.js';
 import {visibleGroundAt} from './grass-tumble.js';
+import {FIELD_RIDE,RIDER_RUNOUT,fieldLane,runoutLane} from './field-ride.js';
 import {createRider} from './rider.js';
 
 export const PASSING_START=1968;
 const passingSpeed=12.9;
 export function createPassingRide(){
-  return {status:'unseen',side:-1,stations:[]};
+  return {status:'unseen',side:-1,stations:[],mergeAt:[null,null]};
 }
 export function updatePassingRide(event,{started,paused,distance,lane,dt}){
   if(!started||paused)return;
@@ -18,29 +19,32 @@ export function updatePassingRide(event,{started,paused,distance,lane,dt}){
   }
   if(event.status!=='passing')return;
   event.stations=event.stations.map(s=>s+passingSpeed*dt);
-  if(event.stations[1]>distance+80)event.status='done';
+  for(let i=0;i<2;i++){
+    if(event.mergeAt[i]===null&&event.stations[i]-distance>=16)event.mergeAt[i]=event.stations[i];
+  }
+  if(event.stations[(event.count??2)-1]>distance+RIDER_RUNOUT)event.status='done';
 }
 
-export function passingLane(event,i){
-  return event.side*(2.65+i*.12);
+export function passingLane(event,i,s=event.stations[i]){
+  return runoutLane(s,event.mergeAt[i],event.side*(2.65+i*.12),event.side*(.68+i*.10));
 }
 
 export function passingViewWeight(event,distance){
   if(event.status!=='passing')return 0;
   const near=THREE.MathUtils.smoothstep(event.stations[0]-distance,-16,-5);
-  const ahead=THREE.MathUtils.smoothstep(event.stations[1]-distance,24,48);
+  const ahead=THREE.MathUtils.smoothstep(event.stations[(event.count??2)-1]-distance,24,48);
   return near*(1-ahead);
 }
 
 export function createPassingRiders(scene,sourceBike){
   const group=new THREE.Group();group.name='Two passing cyclists';group.visible=false;scene.add(group);
-  const riders=['#4b807e','#b78752'].map((color,i)=>{
+  const riders=['#347376','#894773'].map((color,i)=>{
     const bike=sourceBike.clone(true);
     bike.getObjectByName('Steering__Honey_wicker')?.removeFromParent();
     group.add(bike);
-    const rig=createRider(bike);
+    const rig=createRider(bike,{style:i?'touring':'sprinter'});
     bike.getObjectByName('Soft terracotta T-shirt').material.color.set(color);
-    bike.getObjectByName('Trouser seat').material.color.set(i?'#65655b':'#8e9c93');
+    bike.getObjectByName('Trouser seat').material.color.set(i?'#445668':'#627777');
     bike.getObjectByName('Simple daypack').visible=false;
     for(const name of ['Shoulder strap','Strap adjuster']){
       for(const mesh of bike.getObjectsByProperty('name',name))mesh.visible=false;
@@ -52,32 +56,44 @@ export function createPassingRiders(scene,sourceBike){
       if(!mesh.isMesh)return;
       if(!materials.has(mesh.material))materials.set(mesh.material,mesh.material.clone());
       mesh.material=materials.get(mesh.material);
+      if(mesh.material.name==='Enamel · sage green')mesh.material.color.set(i?'#aa493b':'#3f7287');
       mesh.castShadow=true;
       mesh.receiveShadow=true;
     });
-    let visibleLast=1;
-    return {update(event,distance,time){
-      const s=event.stations[i],lane=passingLane(event,i),x=centerAt(s)+lane;
-      const gap=s-distance,opacity=(1-THREE.MathUtils.smoothstep(gap,52,77))*THREE.MathUtils.smoothstep(gap,-39,-19);
-      bike.visible=opacity>.01;
+    let lastEvent,lastStation,phase=i*1.7;
+    return {update(event,distance,time,field){
+      const s=event.stations[i],gap=s-distance;
+      bike.visible=gap>-62&&gap<RIDER_RUNOUT&&!(field&&i===0&&event.leaderGone);
+      const traveled=lastEvent===event?Math.max(0,s-lastStation):0;
+      lastStation=s;lastEvent=event;
       if(!bike.visible)return;
-      if(Math.abs(visibleLast-opacity)>.005){
-        for(const material of materials.values()){
-          material.opacity=opacity;material.transparent=opacity<1;material.depthWrite=opacity>=1;
-        }
-        visibleLast=opacity;
-      }
-      bike.position.set(x,visibleGroundAt(x,s)+.002,-s);
-      bike.rotation.set(0,Math.atan2(1,tangentAt(s)),Math.atan(slopeAt(s)),'YXZ');
-      const wheel=-(s-PASSING_START)/.365,phase=wheel*.39+i*1.7;
+      const laneAt=at=>field?fieldLane(at,i,event.mergeAt):passingLane(event,i,at);
+      const lane=laneAt(s),x=centerAt(s)+lane;
+      const branch=field&&i===1&&s>=FIELD_RIDE.fork;
+      const roadEdge=roadHalfWidthAt(s);
+      const roadBlend=1-THREE.MathUtils.smoothstep(Math.abs(lane),roadEdge-.12,roadEdge+.22);
+      const terrain=visibleGroundAt(x,s)+.002;
+      const y=roadBlend>0?THREE.MathUtils.lerp(terrain,heightAt(s)+roadRelief(s,lane)+.020,roadBlend):terrain;
+      bike.position.set(x,y,-s);
+      const dx=tangentAt(s)+laneAt(s+.5)-laneAt(s-.5);
+      const grade=branch?visibleGroundAt(x+dx*.5,s+.5)-visibleGroundAt(x-dx*.5,s-.5):slopeAt(s);
+      bike.rotation.set(0,Math.atan2(1,dx),Math.atan(grade/Math.hypot(1,dx)),'YXZ');
+      const wheel=-(s-PASSING_START)/.365;
+      const coast=branch?THREE.MathUtils.smoothstep(s,FIELD_RIDE.fork-1,FIELD_RIDE.fork+13):0;
+      phase-=traveled/.365*(i?.38:.30)*(1-coast);
       for(const node of wheels)node.rotation.z=wheel;
       crank.rotation.z=phase;
       for(const pedal of pedals)pedal.rotation.z=-phase;
-      rig.update(phase,0,time,passingSpeed);
+      const dismount=branch?THREE.MathUtils.smoothstep(s,FIELD_RIDE.barn-2,FIELD_RIDE.barn):0;
+      const glance=field&&i?THREE.MathUtils.smoothstep(s,FIELD_RIDE.fork-17,FIELD_RIDE.fork-3)*
+        (1-THREE.MathUtils.smoothstep(s,FIELD_RIDE.fork+4,FIELD_RIDE.fork+20)):0;
+      rig.update(phase,0,time,field?event.speeds[i]:passingSpeed,dismount,0,0,glance);
     }};
   });
-  return {update(event,distance,time){
-    group.visible=event.status==='passing';
-    if(group.visible)for(const rider of riders)rider.update(event,distance,time);
+  return {update(passing,distance,time,fieldRide){
+    const field=fieldRide.status==='riding';
+    const event=field?fieldRide:passing;
+    group.visible=field||event.status==='passing';
+    if(group.visible)for(const rider of riders)rider.update(event,distance,time,field);
   }};
 }

@@ -33,7 +33,7 @@ export function createBirdAmbience(context) {
         for(const [axis,value] of [['X',forward.x],['Y',forward.y],['Z',forward.z]])listener['forward'+axis].setTargetAtTime(value,now,.05);
         for(const [axis,value] of [['X',up.x],['Y',up.y],['Z',up.z]])listener['up'+axis].setTargetAtTime(value,now,.05);
       }else{listener.setPosition(position.x,position.y,position.z);listener.setOrientation(forward.x,forward.y,forward.z,up.x,up.y,up.z);}
-      bus.gain.setTargetAtTime(active?1:0,now,.15);
+      bus.gain.setTargetAtTime(active?(ride.ambientGain??1)*(ride.weather==='night'?.12:1):0,now,.6);
       if(!active){nextCall=now+5;return;}
       if(now<nextCall || !buffers.length)return;
       const {candidates,interval}=roadsideBirds(perches,position,ride);
